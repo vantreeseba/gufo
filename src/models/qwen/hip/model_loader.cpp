@@ -4,7 +4,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <gufo/ext/experimental/heap_placement.hpp>
+#include <gufo/ext/experimental/state_memory.hpp>
 #include <gufo/ext/experimental/weight_upload.hpp>
+#include <gufo/ext/families/qwen/text/chat_template.hpp>
 #include <gufo/ext/platform/pages.hpp>
 #include <gufo/ext/platform/prefault.hpp>
 #include <limits>
@@ -15,10 +17,7 @@
 #include <vector>
 
 #include "qfn_mmq.h"
-#include "src/core/platform/pages.hpp"
-#include "src/core/platform/prefault.hpp"
 #include "src/families/qwen/kernels/ops/gemm.hpp"
-#include "src/families/qwen/text/chat_template.hpp"
 #include "src/models/qwen/hip/executor.hpp"
 
 namespace gufo::hip {
@@ -250,7 +249,7 @@ enum class WeightMemory : std::uint8_t { kAuto, kHost, kDevice };
       const bool try_device =
           memory == WeightMemory::kDevice ||
           (memory == WeightMemory::kAuto &&
-           hipMemGetInfo(&free_bytes, &total_bytes) == hipSuccess &&
+           mem::MemGetInfo(&free_bytes, &total_bytes) == hipSuccess &&
            HeapFitsAboveReserve(free_bytes, source.size));
       if (try_device &&
           AllocateDeviceRegion(source, destination) == hipSuccess) {
@@ -346,7 +345,7 @@ QwenGpuModel::QwenGpuModel(
       weight_regions_(std::move(weight_regions)),
       vision_(std::move(vision)) {
   if (reader_)
-    chat_dialect_ = tokenization::DetectQwenTemplateDialect(*reader_);
+    chat_dialect_ = tokenization::DetectQwenChatDialect(*reader_);
 }
 
 QwenGpuModel::~QwenGpuModel() {

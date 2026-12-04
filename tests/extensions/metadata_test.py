@@ -66,6 +66,11 @@ class ConfigureTests(unittest.TestCase):
         manifests[0]["providers"][0]["capability"] = "decision"
         self.configure(manifests)
 
+    def test_rerank_capability(self):
+        manifests = copy.deepcopy(BASE)
+        manifests[0]["providers"][0]["capability"] = "rerank"
+        self.configure(manifests)
+
     def test_serving_metadata(self):
         manifests = copy.deepcopy(BASE)
         provider = manifests[0]["providers"][0]
@@ -91,6 +96,31 @@ class ConfigureTests(unittest.TestCase):
         invalid = copy.deepcopy(BASE)
         invalid[0]["providers"][0]["serving"] = {"voices": True}
         self.configure(invalid, "serving voices requires speech_synthesis")
+
+    def test_serving_hardware_queues(self):
+        manifests = copy.deepcopy(BASE)
+        provider = manifests[0]["providers"][0]
+        provider["capability"] = "speech_synthesis"
+        provider["serving"] = {"hardware_queues": 2}
+        self.configure(manifests)
+        for value in (0, 8, 1.5, "2"):
+            invalid = copy.deepcopy(manifests)
+            invalid[0]["providers"][0]["serving"]["hardware_queues"] = value
+            with self.subTest(value=value):
+                self.configure(invalid, "serving hardware_queues must be an integer from 1 to 7")
+        invalid = copy.deepcopy(BASE)
+        invalid[0]["providers"][0]["serving"] = {"hardware_queues": 2}
+        self.configure(invalid, "serving hardware_queues requires speech_synthesis or speech_recognition")
+
+    def test_serving_hip(self):
+        manifests = copy.deepcopy(BASE)
+        manifests[0]["providers"][0]["serving"] = {"hip": False}
+        self.configure(manifests)
+        for value in (0, "false", None):
+            invalid = copy.deepcopy(manifests)
+            invalid[0]["providers"][0]["serving"]["hip"] = value
+            with self.subTest(value=value):
+                self.configure(invalid, "serving hip must be a boolean")
 
     def test_names_and_collisions(self):
         cases = [
@@ -173,7 +203,7 @@ class ConfigureTests(unittest.TestCase):
                      f'include("{ROOT.as_posix()}/cmake/CompilerCache.cmake")',
                      "set(CMAKE_CXX_STANDARD 20)", "set(CMAKE_CXX_STANDARD_REQUIRED ON)",
                      f'set(PROJECT_SOURCE_DIR "{ROOT.as_posix()}")', "find_package(Threads REQUIRED)",
-                     f'add_subdirectory("{ROOT.as_posix()}/src/core/platform" platform)',
+                     f'add_subdirectory("{ROOT.as_posix()}/src/platform/os" platform)',
                      f'add_subdirectory("{ROOT.as_posix()}/src/ext" runtime)', f'include("{MODULE.as_posix()}")']
             names = ("off", "no", "false", "ignore", "notfound", "namespace")
             for name in names:
@@ -313,6 +343,13 @@ class SchemaTests(unittest.TestCase):
         schema = json.loads((ROOT / "schemas/extension.schema.json").read_text())
         jsonschema.Draft202012Validator(schema).validate(decision)
 
+    def test_rerank_capability(self):
+        import jsonschema
+        rerank = copy.deepcopy(BASE[0])
+        rerank["providers"][0]["capability"] = "rerank"
+        schema = json.loads((ROOT / "schemas/extension.schema.json").read_text())
+        jsonschema.Draft202012Validator(schema).validate(rerank)
+
     def test_full_schema(self):
         import jsonschema
         schema = json.loads((ROOT / "schemas/extension.schema.json").read_text())
@@ -355,7 +392,10 @@ class SchemaTests(unittest.TestCase):
                      test_labels=["example"], fixtures="tests/fixtures/", bundled_tests=[], functional="functional/", tools="tools/",
                      python_checks=[{"name": "quality", "tests": "tests/tools/", "sources": ["tools/"]}])
         validator.validate(broad)
-        for field, value in (("unknown", True), ("packages", "wrong"), ("tests", [{"target": "test_target"}]),
+        # A pkg-config entry names one module, as configure requires it.
+        for field, value in (("unknown", True), ("packages", "wrong"),
+                             ("packages", [{"pkg_config": "soxr >= 0.1.3"}]), ("packages", [{"pkg_config": "--static"}]),
+                             ("tests", [{"target": "test_target"}]),
                              ("compile_definitions", {"INVALID": False}), ("production_paths", {"include": []})):
             invalid = copy.deepcopy(broad)
             invalid[field] = value

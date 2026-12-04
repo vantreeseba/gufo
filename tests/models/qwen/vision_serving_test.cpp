@@ -7,15 +7,15 @@
 #include <memory>
 #include <stdexcept>
 
-#include "src/cli/serve/inference_backend.hpp"
-#include "src/core/gguf_identity.hpp"
-#include "src/core/image.hpp"
-#include "src/core/speculative/speculative_verifier.hpp"
+#include "src/formats/gguf/cpp/gguf_identity.hpp"
+#include "src/formats/image/image.hpp"
 #include "src/models/qwen/hip/dflash.hpp"
 #include "src/models/qwen/hip/executor.hpp"
 #include "src/models/qwen/runner.hpp"
 #include "src/models/qwen38_flash_next/engine.hpp"
 #include "src/models/qwen38_flash_next/runner.hpp"
+#include "src/runtime/speculative/speculative_verifier.hpp"
+#include "src/serving/text/inference_backend.hpp"
 #include "tests/support/temporary_directory.hpp"
 
 namespace {
@@ -426,7 +426,7 @@ int main(int argc, char** argv) {
             mode_cache.draft_model_artifact_fingerprint);
       }
       Require(runner != nullptr, "failed to create runner");
-      const bool loaded = backend->load(runner, &error, 4, {}, {}, mode_cache);
+      const bool loaded = backend->load(runner, &error, 4, {}, mode_cache);
       Require(loaded, error);
       return backend;
     };

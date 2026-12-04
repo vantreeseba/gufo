@@ -93,6 +93,7 @@ let
         text_generation = "llm";
         embeddings = "embedding";
         decision = "decision";
+        rerank = "rerank";
         image_generation = "image";
         video_generation = "video";
         speech_synthesis = "tts";
@@ -272,6 +273,7 @@ let
                 "asr"
                 "embedding"
                 "decision"
+                "rerank"
               ]
             )
             [
@@ -356,19 +358,27 @@ let
             "--speculative"
             speculative
           ]
-          ++ lib.optionals (draftTokens != null) [
+          ++ lib.optionals (lib.warnIf (draftTokens != null)
+            "gufo serve: draftTokens is deprecated and ignored; each model sets its draft length"
+            (draftTokens != null)) [
             "--draft-tokens"
             (toString draftTokens)
           ]
-          ++ lib.optionals (draftPolicy != null) [
+          ++ lib.optionals (lib.warnIf (draftPolicy != null)
+            "gufo serve: draftPolicy is deprecated and ignored; each model sets its draft length"
+            (draftPolicy != null)) [
             "--draft-policy"
             draftPolicy
           ]
-          ++ lib.optionals (minDraftTokens != null) [
+          ++ lib.optionals (lib.warnIf (minDraftTokens != null)
+            "gufo serve: minDraftTokens is deprecated and ignored; each model sets its draft length"
+            (minDraftTokens != null)) [
             "--min-draft-tokens"
             (toString minDraftTokens)
           ]
-          ++ lib.optionals (prefillChunk != null) [
+          ++ lib.optionals (lib.warnIf (prefillChunk != null)
+            "gufo serve: prefillChunk is deprecated and ignored; prompts beside decoders are split by layers"
+            (prefillChunk != null)) [
             "--prefill-chunk"
             (toString prefillChunk)
           ]
@@ -488,6 +498,7 @@ let
         "asr"
         "embedding"
         "decision"
+        "rerank"
       ]
       || sessions == null
     ) "gufo.mkServe: image and speech requests are queued; 'sessions' is an LLM/video option";

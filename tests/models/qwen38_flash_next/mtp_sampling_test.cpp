@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <iostream>
 #include <limits>
@@ -17,6 +18,59 @@ namespace sampling = gufo::sampling;
 void Require(bool condition, const char* message) {
   if (!condition)
     throw std::runtime_error(message);
+}
+
+void CheckBatchBackoffRecovery() {
+  // Captured at the first solo decision after a greedy TP2 batch. Its
+  // acceptance estimates favor drafting, but the old retry interval is 13.
+  qfn::MtpLengthController ordinary(7, 2), recovered(7, 2);
+  auto state = ordinary.State();
+  constexpr std::array<std::uint32_t, 7> successes{
+      1078325013U, 1069007103U, 1075288886U, 1069547520U,
+      1069547520U, 1069547520U, 1069547520U};
+  constexpr std::array<std::uint32_t, 7> failures{
+      1063797667U, 1076100766U, 1069702916U, 1056964608U,
+      1056964608U, 1056964608U, 1056964608U};
+  for (unsigned i = 0; i < 7; ++i) {
+    state.successes[i] = std::bit_cast<float>(successes[i]);
+    state.failures[i] = std::bit_cast<float>(failures[i]);
+  }
+  state.retry_tokens = 13;
+  state.explored_depth = 3;
+  state.probe_delay = 10;
+  state.failed_depths = 7;
+  Require(ordinary.Restore(state) && recovered.Restore(state),
+          "captured acceptance/backoff state was rejected");
+  ordinary.Observe(1, 1, 150, 0);
+  recovered.Observe(1, 1, 150, 0, false, true);
+  const auto a = ordinary.State(), b = recovered.State();
+  Require(a.retry_tokens == 13 && b.retry_tokens == 0,
+          "profitable batch evidence did not supersede stale backoff");
+  Require(a.successes == b.successes && a.failures == b.failures &&
+              a.probe_depth == b.probe_depth &&
+              a.explored_depth == b.explored_depth &&
+              a.probe_delay == b.probe_delay &&
+              a.failed_depths == b.failed_depths,
+          "backoff recovery changed acceptance or exploration history");
+  Require(ordinary.Choose(7, 150, 1) == 0 && recovered.Choose(7, 150, 1) != 0,
+          "recovered session did not resume drafting alone");
+  qfn::MtpLengthController restored(7, 2);
+  Require(restored.Restore(b), "recovered state could not be restored");
+  for (unsigned budget = 0; budget <= 7; ++budget)
+    Require(restored.Choose(budget, 150, 1) == recovered.Choose(budget, 150, 1),
+            "recovery changed restored or budget-limited choices");
+
+  Require(recovered.Restore(state), "backoff fixture restore failed");
+  recovered.Observe(0, 0, 150, 0, false, true);
+  Require(recovered.State().retry_tokens == 13,
+          "an empty observation cleared the AR interval");
+  state.successes.fill(0.001F);
+  state.failures.fill(1.0F);
+  Require(recovered.Restore(state), "poor acceptance state was rejected");
+  recovered.Observe(0, 1, 150, 0, false, true);
+  Require(
+      recovered.State().retry_tokens == 16 && recovered.Choose(7, 150, 1) == 0,
+      "unprofitable batch evidence incorrectly bypassed backoff");
 }
 
 void CheckLengthController() {
@@ -433,6 +487,84 @@ void CheckPointMassFrequencies() {
   }
 }
 
+// Block verification over whole decodes: a prefix-dependent target and
+// proposal (with point-mass copies) must still give the target's joint
+// frequencies, and keep at least as many drafts as token-wise verification.
+void CheckBlockFrequencies() {
+  constexpr unsigned vocab = 5, length = 3, gamma = 3, trials = 200000;
+  const auto target_logits = [](sampling::TokenId prev) {
+    std::array<float, vocab> row{0.3F, -0.2F, 1.1F, 0.7F, -1.0F};
+    std::rotate(row.begin(), row.begin() + prev, row.end());
+    return row;
+  };
+  const auto propose = [&](sampling::TokenId prev,
+                           const sampling::SamplerState& sampler,
+                           std::uint64_t* rng) {
+    if (prev == 2) {  // a copied token
+      qfn::MtpProposal copy;
+      copy.size = 1;
+      copy.ids[0] = copy.token = 4;
+      copy.probabilities[0] = copy.probability = 1;
+      return copy;
+    }
+    qfn::MtpCandidateLogits candidates;
+    candidates.size = 3;
+    candidates.ids = {(prev + 3) % vocab, (prev + 1) % vocab, prev};
+    candidates.logits = {1.2F, 0.1F, -0.7F};
+    return qfn::SampleMtpProposal(candidates, sampler, rng);
+  };
+  sampling::SamplerState sampler({.temperature = 0.8F, .seed = 41});
+  std::array<double, 125> counts{};
+  double block_kept = 0, token_kept = 0;
+  for (unsigned trial = 0; trial < trials; ++trial) {
+    std::vector<sampling::TokenId> out;
+    sampling::TokenId last = 0;  // the anchor
+    while (out.size() < length) {
+      auto draft_rng = sampling::NextRandom(sampler.mutable_rng_state());
+      std::array<qfn::MtpProposal, gamma> proposals;
+      std::array<sampling::TokenId, gamma + 1> prev{last};
+      for (unsigned i = 0; i < gamma; ++i) {
+        proposals[i] = propose(prev[i], sampler, &draft_rng);
+        prev[i + 1] = proposals[i].token;
+      }
+      auto token_wise = sampler;
+      unsigned kept = 0;
+      while (kept < gamma && qfn::VerifyMtpProposal(target_logits(prev[kept]),
+                                                    proposals[kept], token_wise)
+                                 .accepted)
+        ++kept;
+      token_kept += kept;
+      const auto verified = qfn::VerifyMtpBlock(
+          vocab, std::span(proposals), sampler, [&](std::size_t i) {
+            return std::optional(sampler.Distribution(target_logits(prev[i])));
+          });
+      Require(verified.has_value(), "block verification failed");
+      block_kept += static_cast<double>(verified->accepted);
+      for (std::size_t i = 0; i < verified->accepted; ++i)
+        out.push_back(proposals[i].token);
+      out.push_back(verified->residual
+                        ? *verified->residual
+                        : sampler.Distribution(target_logits(prev[gamma]))
+                              .Sample(sampler.mutable_rng_state()));
+      last = out.back();
+    }
+    ++counts[(out[0] * vocab + out[1]) * vocab + out[2]];
+  }
+  for (unsigned a = 0; a < vocab; ++a)
+    for (unsigned b = 0; b < vocab; ++b)
+      for (unsigned c = 0; c < vocab; ++c) {
+        const double expected =
+            sampler.Distribution(target_logits(0)).probability(a) *
+            sampler.Distribution(target_logits(a)).probability(b) *
+            sampler.Distribution(target_logits(b)).probability(c);
+        Require(std::abs(counts[(a * vocab + b) * vocab + c] / trials -
+                         expected) < 0.004,
+                "block verification distorts joint target frequencies");
+      }
+  Require(block_kept >= token_kept,
+          "block verification kept fewer drafts than token-wise");
+}
+
 void CheckVerificationBoundaries() {
   const std::array<float, 3> logits{0, -1, -2};
   const std::array<sampling::TokenId, 3> history{1, 1, 2};
@@ -486,6 +618,7 @@ int main() {
   try {
     CheckVerificationBoundaries();
     CheckLengthController();
+    CheckBatchBackoffRecovery();
     CheckOccupancyOverride();
     CheckPolicyConcurrency();
     CheckCalibratedCosts();
@@ -494,6 +627,7 @@ int main() {
     CheckCompactProposals();
     CheckSampledOutputFrequencies();
     CheckPointMassFrequencies();
+    CheckBlockFrequencies();
     const std::array<float, 5> logits{0.3F, -0.2F, 1.1F, 0.7F, -1.0F};
     const std::array<sampling::TokenId, 4> history{2, 3, 2, 0};
     for (const auto& test : gufo::test::QwenSamplingCases()) {

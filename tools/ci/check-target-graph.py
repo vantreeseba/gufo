@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Check the CMake link graph written by cmake/TargetGraph.cmake.
 
-Card 09 (RFC step 6) put the scheduler, runner pool, component text cache and
+gufo_serving holds the scheduler, runner pool, component text cache and
 InferenceBackend in gufo_serving, and gufo_http stays a separate consumer.
 Extensions, the runtime and the cache reach execution through neutral
 contracts, so no target at or below gufo_ext_runtime may depend on gufo_serving
@@ -25,12 +25,16 @@ PROTECTED = (
     "gufo_cache_hip",
     "gufo_core",
     "gufo_ext_runtime",
+    "gufo_ext_core",
+    "gufo_ext_cache",
+    "gufo_ext_hip",
+    "gufo_qwen_family",
 )
 
 
 FORBIDDEN = {"gufo_serving", "gufo_http"}
-HIP_ONLY = {"gufo_hip_host", "gufo_cache_hip", "gufo_deepseek_v4_flash",
-            "gufo_qwen_kernels"}
+HIP_ONLY = {"gufo_hip_host", "gufo_cache_hip", "gufo_ext_hip",
+            "gufo_deepseek_v4_flash", "gufo_qwen_kernels"}
 
 
 def manifest_targets(root):

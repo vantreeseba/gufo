@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <gufo/ext/draft_backend.hpp>
+#include <gufo/ext/families/qwen/text/tokenizer.hpp>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -11,7 +12,6 @@
 #include <string>
 #include <vector>
 
-#include "src/families/qwen/text/tokenizer.hpp"
 #include "src/models/qwen/hip/executor.hpp"
 #include "src/models/qwen/mtp_draft_vocab.hpp"
 #include "src/models/qwen/mtp_reference.hpp"

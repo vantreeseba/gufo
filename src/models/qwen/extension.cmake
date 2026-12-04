@@ -17,7 +17,6 @@ gufo_extension_target(
     modules/quant_gemm.cpp
     modules/residual.cpp
     modules/rope.cpp
-    modules/sample.cpp
     modules/ssm.cpp
     modules/unembed.cpp
     generator.cpp
@@ -70,12 +69,10 @@ gufo_extension_target(
   LINK_LIBRARIES
     gufo_qwen
     gufo_cache_hip
-    gufo_qwen_kernels
-    gufo_qwen_vision
-    gufo_qwen_draft_vocab
+    gufo::qwen_family
     # Qwen3.6-35B-A3B (qwen35moe) reuses Flash-Next's MMQ expert kernels, its
     # exact top-k MTP proposals and its routed-expert helpers.
-    gufo_qwen38_flash_next_hip
+    gufo::qwen38_flash_next_hip
     gufo_qwen38_flash_next_mmq
     gufo_compare
     hip::host
@@ -85,7 +82,6 @@ if(TARGET gufo_qwen_hip)
   gufo_extension_hip_sources(gufo_qwen_hip
     SOURCES
       hip/attention.hip
-      hip/batched_ssm.hip
       hip/kernels/moe.hip
   )
   # The 35B's routed-expert F16 GEMMs keep the flags they were validated with

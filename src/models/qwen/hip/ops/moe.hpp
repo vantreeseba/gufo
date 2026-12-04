@@ -3,8 +3,7 @@
 
 #include <cstddef>
 #include <cstdint>
-
-#include "src/core/gguf_reader.hpp"
+#include <gufo/ext/gguf_reader.hpp>
 
 #if defined(ENGINE_ENABLE_HIP)
 #include <hip/hip_runtime.h>

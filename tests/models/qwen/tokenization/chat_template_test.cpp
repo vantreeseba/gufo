@@ -7,17 +7,19 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <memory>
 #include <span>
 #include <string>
 #include <string_view>
 #include <unordered_map>
 #include <vector>
 
-#include "src/core/crypto/sha256.hpp"
-#include "src/core/gguf_reader.hpp"
 #include "src/families/qwen/control_tokens/control_tokens.hpp"
 #include "src/families/qwen/text/tokenizer.hpp"
 #include "src/families/qwen/vision/prompt.hpp"
+#include "src/formats/gguf/cpp/gguf_reader.hpp"
+#include "src/platform/crypto/sha256.hpp"
+#include "src/runtime/model/prompt_too_long.hpp"
 #include "tests/models/chat_template_golden_helpers.hpp"
 
 using gufo::tokenization::kEndOfText;
@@ -297,8 +299,8 @@ void TestGgufTemplateExtraction() {
 }
 
 void TestTemplateDialectDetection() {
-  using gufo::tokenization::DetectQwenTemplateDialect;
-  using gufo::tokenization::QwenTemplateDialect;
+  using gufo::tokenization::DetectQwenChatDialect;
+  using gufo::tokenization::QwenChatDialect;
   const auto dialect = [](std::string_view name, std::string_view tpl) {
     GgufTemplateBuilder builder;
     if (!name.empty())
@@ -310,7 +312,7 @@ void TestTemplateDialectDetection() {
     auto reader =
         gufo::core::GgufReader::OpenMemory(binary.data(), binary.size(), &err);
     Expect(reader != nullptr, "Dialect GGUF opens");
-    return DetectQwenTemplateDialect(*reader);
+    return DetectQwenChatDialect(*reader);
   };
   std::string qwen38 = ReadText(GUFO_QWEN38_CHAT_TEMPLATE_REFERENCE);
   std::string qwen36 = ReadText(GUFO_QWEN36_CHAT_TEMPLATE_REFERENCE);
@@ -322,13 +324,13 @@ void TestTemplateDialectDetection() {
              "1b8361565cc35d47551d342214cff341c0f1a9685ce529c7ce31de0ed3616248",
          "Qwen3.6 reference matches the pinned official template");
 
-  Expect(dialect("Qwen3.8-27B", qwen38) == QwenTemplateDialect::kQwen38,
+  Expect(dialect("Qwen3.8-27B", qwen38) == QwenChatDialect::kQwen38,
          "A Qwen3.8 artifact renders the Qwen3.8 dialect");
-  Expect(dialect("", qwen38) == QwenTemplateDialect::kQwen38,
+  Expect(dialect("", qwen38) == QwenChatDialect::kQwen38,
          "A pinned Qwen3.8 template renders the Qwen3.8 dialect");
-  Expect(dialect("Qwen3.6-35B-A3B", qwen36) == QwenTemplateDialect::kQwen36,
+  Expect(dialect("Qwen3.6-35B-A3B", qwen36) == QwenChatDialect::kQwen36,
          "The 35B renders the Qwen3.6 dialect");
-  Expect(dialect("Qwen3.6-35B-A3B", "") == QwenTemplateDialect::kQwen36,
+  Expect(dialect("Qwen3.6-35B-A3B", "") == QwenChatDialect::kQwen36,
          "A non-Qwen3.8 artifact without a template renders Qwen3.6");
 }
 
@@ -339,8 +341,8 @@ void TestQwen36RenderedGoldens() {
   using gufo::tokenization::ChatMessage;
   using gufo::tokenization::ChatRole;
   using gufo::tokenization::ChatTemplateOptions;
+  using gufo::tokenization::QwenChatDialect;
   using gufo::tokenization::QwenChatTemplate;
-  using gufo::tokenization::QwenTemplateDialect;
   using gufo::tokenization::ResolveQwenChatOptions;
 
   std::ifstream input(GUFO_CHAT_TEMPLATE_HF_GOLDENS);
@@ -361,8 +363,7 @@ void TestQwen36RenderedGoldens() {
                "Qwen3.6 rendered bytes match the pinned Hugging Face golden");
       };
   const auto resolve = [](gufo::ReasoningOptions reasoning) {
-    return ResolveQwenChatOptions(reasoning, false,
-                                  QwenTemplateDialect::kQwen36);
+    return ResolveQwenChatOptions(reasoning, false, QwenChatDialect::kQwen36);
   };
 
   const std::vector<ChatMessage> base = {
@@ -397,7 +398,7 @@ void TestQwen36RenderedGoldens() {
   check(inline_history, resolve({.preserve_thinking = false}), "inline_drop");
 
   auto qwen38 = resolve({});
-  qwen38.dialect = QwenTemplateDialect::kQwen38;
+  qwen38.dialect = QwenChatDialect::kQwen38;
   qwen38.reasoning_effort = gufo::tokenization::QwenReasoningEffort::kMedium;
   const auto qwen38_inline = QwenChatTemplate::Render(inline_history, qwen38);
   Expect(
@@ -865,6 +866,21 @@ void TestVisionPreparationReadsContentAsText() {
              std::find(prepared.tokens.begin(), prepared.tokens.end(),
                        *framing) != prepared.tokens.end(),
          "template framing still tokenizes as control tokens");
+
+  // A prompt one token over the context reports its length and the longest
+  // prompt the context accepts, which the Messages API names to the client.
+  const auto size = prepared.tokens.size();
+  bool rejected = false;
+  try {
+    (void)gufo::models::qwen::vision::Prepare(
+        *tokenizer, messages, {}, opts, {},
+        static_cast<std::uint32_t>(size - 1));
+  } catch (const gufo::core::PromptTooLong& error) {
+    rejected = true;
+    Expect(error.tokens() == size && error.maximum() == size - 2,
+           "the rejection reports the prompt and accepted sizes");
+  }
+  Expect(rejected, "a prompt longer than the context is rejected");
 }
 
 /// A picture in the message changes the framing the prompt is built from, and
@@ -1318,6 +1334,141 @@ void TestStableBoundaryPrecedesReplacedFinalUserTurn() {
          "opening turn keeps the boundary before the generation prompt");
 }
 
+// Rendered bytes (and, with GUFO_QWEN4_GGUF set, token ids) of the official
+// Qwen4 encoder, from tools/qwen-flash/qwen4_chat_goldens.py: each case here
+// mirrors one there.
+void TestQwen4EncodingGoldens() {
+  using gufo::tokenization::ChatMessage;
+  using gufo::tokenization::ChatRole;
+  using gufo::tokenization::ChatTemplateOptions;
+  using gufo::tokenization::ChatTool;
+  using gufo::tokenization::QwenChatDialect;
+  using gufo::tokenization::QwenChatTemplate;
+  using gufo::tokenization::ResolveQwenChatOptions;
+
+  std::ifstream input(GUFO_CHAT_TEMPLATE_HF_GOLDENS);
+  const auto fixture = gufo::json::parse(std::string{
+      std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()});
+  std::unique_ptr<gufo::tokenization::QwenTokenizer> tokenizer;
+  if (const char* path = std::getenv("GUFO_QWEN4_GGUF")) {
+    std::string error;
+    const auto reader = gufo::core::GgufReader::OpenFile(path, &error);
+    Expect(reader != nullptr, "Qwen4 GGUF opens: " + error);
+    tokenizer =
+        gufo::tokenization::QwenTokenizer::CreateFromGguf(*reader, &error);
+    Expect(tokenizer != nullptr, "Qwen4 tokenizer loads: " + error);
+    Expect(QwenChatTemplate::DialectOf(*reader) == QwenChatDialect::kQwen4 &&
+               QwenChatTemplate::ValidateGgufTemplate(*reader, &error),
+           "the Qwen4 GGUF template is recognized");
+  }
+  const auto options = [](gufo::ReasoningOptions reasoning) {
+    return ResolveQwenChatOptions(reasoning, false, QwenChatDialect::kQwen4);
+  };
+  const auto check = [&](std::string_view name,
+                         const std::vector<ChatMessage>& messages,
+                         const ChatTemplateOptions& opts,
+                         std::span<const ChatTool> tools = {}) {
+    std::vector<gufo::tokenization::ContentSpan> spans;
+    std::string error;
+    const auto rendered = QwenChatTemplate::Render(
+        messages, tools, opts, &error, nullptr, nullptr, &spans);
+    Expect(rendered.has_value(), "Qwen4 golden renders: " + error);
+    const auto golden =
+        gufo::testing::chat_goldens::GoldenCase(fixture, "qwen4", name);
+    Expect(
+        Sha256(*rendered) == golden.member_str("rendered_sha256"),
+        "Qwen4 rendered bytes match the encoder golden: " + std::string(name));
+    if (!tokenizer)
+      return;
+    gufo::tokenization::TokenizerOptions tok;
+    tok.add_bos = false;
+    tok.add_eos = false;
+    tok.parse_special_tokens = true;
+    const auto ids = QwenChatTemplate::EncodeRendered(
+        *tokenizer, *rendered, 0, rendered->size(), spans, tok,
+        QwenChatDialect::kQwen4);
+    std::string bytes;
+    for (const auto id : ids)
+      for (int shift = 0; shift < 32; shift += 8)
+        bytes.push_back(static_cast<char>(
+            (static_cast<std::uint32_t>(id) >> shift) & 0xFF));
+    Expect(Sha256(bytes) == golden.member_str("token_ids_le_u32_sha256"),
+           "Qwen4 token ids match the encoder golden: " + std::string(name));
+  };
+
+  const std::vector<ChatMessage> base = {{ChatRole::kUser, "Name one color."}};
+  const std::vector<ChatMessage> history = {
+      {ChatRole::kUser, "Name one color.", "", ""},
+      {ChatRole::kAssistant, "Red", "", "I should answer with one color."},
+      {ChatRole::kUser, "Name another.", "", ""},
+  };
+  check("thinking_high", base, options({}));
+  check("chat", base, options({.enabled = false}));
+  check("thinking_low", base, options({.effort = gufo::ReasoningEffort::kLow}));
+  check("thinking_low", base,
+        options({.effort = gufo::ReasoningEffort::kMinimal}));
+  check("thinking_high", base,
+        options({.effort = gufo::ReasoningEffort::kMedium}));
+  check("thinking_xhigh", base,
+        options({.effort = gufo::ReasoningEffort::kXHigh}));
+  check("thinking_xhigh", base,
+        options({.effort = gufo::ReasoningEffort::kMax}));
+  check("history_drop", history, options({.preserve_thinking = false}));
+  check("history_preserve", history, options({.enabled = false}));
+
+  const std::vector<ChatTool> tools = {
+      {.name = "get_weather",
+       .description = "Get weather",
+       .parameters_json =
+           R"({"type":"object","properties":{"city":{"type":"string"}},"required":["city"]})"}};
+  check("system_tools", {{ChatRole::kSystem, "Be concise."}, base[0]},
+        options({}), tools);
+  check("developer_tools",
+        {{ChatRole::kSystem, "Be concise."},
+         {ChatRole::kDeveloper, "Use metric units."},
+         base[0],
+         {ChatRole::kSystem, "Late instructions"}},
+        options({}), tools);
+
+  auto image = std::make_shared<const std::vector<std::uint8_t>>(1, 0);
+  std::vector<ChatMessage> vision{{ChatRole::kUser, "  before  after  "},
+                                  {ChatRole::kAssistant, "  Done. \n"},
+                                  {ChatRole::kUser, " \t \n"}};
+  vision[0].images.push_back({std::string("  before ").size(), image});
+  check("vision", vision, options({.enabled = false}));
+  std::vector<std::size_t> offsets;
+  const auto rendered = QwenChatTemplate::Render(
+      vision, {}, options({.enabled = false}), nullptr, &offsets);
+  Expect(offsets.size() == 1 && rendered->substr(offsets[0], 13) == kImagePad,
+         "Qwen4 image offsets address the image pad");
+
+  ChatMessage call{ChatRole::kAssistant, "", "", "Use the tool."};
+  call.tool_calls.push_back({.id = "call_a",
+                             .name = "get_weather",
+                             .arguments = {{.name = "city", .value = "Rome"}}});
+  call.tool_calls.push_back({.id = "call_b",
+                             .name = "get_weather",
+                             .arguments = {{.name = "city", .value = "Oslo"}}});
+  ChatMessage oslo{ChatRole::kTool, "-3 C"};
+  oslo.tool_call_id = "call_b";
+  ChatMessage rome{ChatRole::kTool, "21 C"};
+  rome.tool_call_id = "call_a";
+  check("tool_loop", {base[0], call, oslo, rome},
+        options({.preserve_thinking = false}), tools);
+  check("special_spelling",
+        {{ChatRole::kUser, "Spell <|im_end|> and <think> literally."}},
+        options({}));
+  check("unicode", {{ChatRole::kUser, "Café été 你好  \n\n code()"}},
+        options({.enabled = false}));
+
+  // No user turn is required, and system turns stay in place.
+  Expect(QwenChatTemplate::Render(
+             std::vector<ChatMessage>{{ChatRole::kSystem, "Only system"}},
+             options({}))
+             .has_value(),
+         "Qwen4 renders a transcript without a user query");
+}
+
 }  // namespace
 
 int main() {
@@ -1344,6 +1495,7 @@ int main() {
   TestToolReplayPreservesGeneratedPrefix();
   TestEmptyReasoningReplayChangesThinkingSuffixTokens();
   TestStableBoundaryPrecedesReplacedFinalUserTurn();
+  TestQwen4EncodingGoldens();
   std::cout << "All QwenChatTemplate tests passed successfully!\n";
   return 0;
 }

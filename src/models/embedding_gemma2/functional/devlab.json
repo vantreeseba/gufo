@@ -23,6 +23,13 @@
       "category": "embedding",
       "asset": "embedding",
       "service": "embedding"
+    },
+    "embedding-gemma2-npu": {
+      "title": "EmbeddingGemma 2 NPU",
+      "category": "embedding",
+      "asset": "embedding",
+      "service": "embedding",
+      "npu": true
     }
   },
   "rules": [
@@ -34,12 +41,14 @@
         "tests/models/embedding_gemma2/**",
         "tests/fixtures/embedding_gemma2/**",
         "tools/models/embedding_gemma2/**",
-        "src/cli/serve/embedding*",
+        "src/serving/*/embedding*",
+        "src/protocol/embedding_request/**",
         "src/cli/embedding*",
         "tests/functional/embedding*"
       ],
       "owners": [
-        "embedding"
+        "embedding",
+        "embedding-gemma2-npu"
       ]
     }
   ]

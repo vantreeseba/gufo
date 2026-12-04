@@ -43,9 +43,9 @@
       "mode": "off",
       "vision": true
     },
-    "flash-next-q4/mtp": {
+    "flash-next-q4/dflash2": {
       "model": "flash-next-q4",
-      "mode": "mtp",
+      "mode": "dflash2",
       "vision": true
     },
     "deepseek4/off": {
@@ -58,6 +58,16 @@
       "mode": "dspark",
       "vision": false
     },
+    "inkling-2-mini/dflash2": {
+      "model": "inkling-2-mini",
+      "mode": "dflash2",
+      "vision": true
+    },
+    "inkling-2-mini/off": {
+      "model": "inkling-2-mini",
+      "mode": "off",
+      "vision": true
+    },
     "qwen36-35b-q4/mtp": {
       "model": "qwen36-35b-q4",
       "mode": "mtp",
@@ -65,6 +75,16 @@
     },
     "qwen36-35b-q4/off": {
       "model": "qwen36-35b-q4",
+      "mode": "off",
+      "vision": true
+    },
+    "qwen4-35b-a3b-q4/mtp": {
+      "model": "qwen4-35b-a3b-q4",
+      "mode": "mtp",
+      "vision": true
+    },
+    "qwen4-35b-a3b-q4/off": {
+      "model": "qwen4-35b-a3b-q4",
       "mode": "off",
       "vision": true
     }
@@ -255,7 +275,7 @@
         "qwen27-q8/off",
         "qwen27-q8/dflash2",
         "flash-next-q4/off",
-        "flash-next-q4/mtp",
+        "flash-next-q4/dflash2",
         "qwen36-35b-q4/off",
         "qwen36-35b-q4/mtp"
       ],
@@ -285,11 +305,12 @@
         "qwen27-q8/off",
         "qwen27-q8/dflash2",
         "flash-next-q4/off",
-        "flash-next-q4/mtp",
+        "flash-next-q4/dflash2",
         "qwen36-35b-q4/off",
         "qwen36-35b-q4/mtp"
       ],
       "configuration": "standard",
+      "isolation": "server",
       "vision_required": true,
       "tier": "release"
     },
@@ -316,11 +337,12 @@
         "qwen27-q8/off",
         "qwen27-q8/dflash2",
         "flash-next-q4/off",
-        "flash-next-q4/mtp",
+        "flash-next-q4/dflash2",
         "qwen36-35b-q4/off",
         "qwen36-35b-q4/mtp"
       ],
       "configuration": "standard",
+      "isolation": "server",
       "vision_required": true,
       "tier": "release"
     },
@@ -344,7 +366,7 @@
         "qwen27-q8/off",
         "qwen27-q8/dflash2",
         "flash-next-q4/off",
-        "flash-next-q4/mtp",
+        "flash-next-q4/dflash2",
         "qwen36-35b-q4/off",
         "qwen36-35b-q4/mtp"
       ],
@@ -466,9 +488,9 @@
       "vision_required": false,
       "tier": "release",
       "escalate": [
-        "src/core/sampling.*",
-        "src/core/speculative/**",
-        "src/cli/serve/sampling_request.hpp",
+        "src/runtime/sampling/sampling.*",
+        "src/runtime/speculative/**",
+        "src/serving/text/sampling_request.hpp",
         "tests/functional/reasoning_budget.py"
       ]
     },
@@ -734,6 +756,22 @@
       "vision_required": false,
       "tier": "release"
     },
+    "tool-type-unions": {
+      "covers": [
+        "tool-schemas",
+        "tools"
+      ],
+      "uses": [
+        "tokenization",
+        "framing",
+        "sampling",
+        "structured",
+        "generation"
+      ],
+      "status": "active",
+      "configuration": "standard",
+      "vision_required": false
+    },
     "tool-schema-edges": {
       "covers": [
         "limits",
@@ -807,6 +845,7 @@
       ],
       "status": "active",
       "configuration": "standard",
+      "isolation": "server",
       "vision_required": false
     },
     "long-context": {
@@ -828,12 +867,12 @@
       "vision_required": false,
       "tier": "release",
       "escalate": [
-        "src/cache/**",
-        "src/cli/serve/continuation_*",
-        "src/cli/serve/component_text_cache.*",
-        "src/cli/serve/component_cache_metrics.hpp",
-        "src/cli/serve/text_generation_scheduler.*",
-        "src/cli/serve/text_model_runner.*",
+        "src/runtime/cache/**",
+        "src/serving/*/continuation_*",
+        "src/serving/*/component_text_cache.*",
+        "src/serving/text/component_cache_metrics.hpp",
+        "src/serving/*/text_generation_scheduler.*",
+        "src/serving/*/text_model_runner.*",
         "src/models/qwen38_flash_next/continuation_*",
         "src/models/qwen38_flash_next/**"
       ]
@@ -915,6 +954,7 @@
       ],
       "status": "active",
       "configuration": "standard",
+      "isolation": "server",
       "vision_required": false,
       "tier": "release"
     },
@@ -955,6 +995,7 @@
       ],
       "status": "active",
       "configuration": "standard",
+      "isolation": "cache-fill",
       "vision_required": false,
       "tier": "release"
     },
@@ -974,15 +1015,16 @@
       ],
       "status": "active",
       "configuration": "standard",
+      "isolation": "cache-fill",
       "vision_required": false,
       "tier": "release",
       "escalate": [
-        "src/cache/**",
-        "src/cli/serve/continuation_*",
-        "src/cli/serve/component_text_cache.*",
-        "src/cli/serve/component_cache_metrics.hpp",
-        "src/cli/serve/text_generation_scheduler.*",
-        "src/cli/serve/text_model_runner.*",
+        "src/runtime/cache/**",
+        "src/serving/*/continuation_*",
+        "src/serving/*/component_text_cache.*",
+        "src/serving/text/component_cache_metrics.hpp",
+        "src/serving/*/text_generation_scheduler.*",
+        "src/serving/*/text_model_runner.*",
         "src/models/qwen38_flash_next/continuation_*",
         "tests/functional/cache_growth.py"
       ]
@@ -1006,12 +1048,12 @@
       "vision_required": false,
       "tier": "release",
       "escalate": [
-        "src/cache/**",
-        "src/cli/serve/continuation_*",
-        "src/cli/serve/component_text_cache.*",
-        "src/cli/serve/component_cache_metrics.hpp",
-        "src/cli/serve/text_generation_scheduler.*",
-        "src/cli/serve/text_model_runner.*",
+        "src/runtime/cache/**",
+        "src/serving/*/continuation_*",
+        "src/serving/*/component_text_cache.*",
+        "src/serving/text/component_cache_metrics.hpp",
+        "src/serving/*/text_generation_scheduler.*",
+        "src/serving/*/text_model_runner.*",
         "src/models/qwen38_flash_next/continuation_*",
         "src/models/qwen38_flash_next/**",
         "tests/functional/cache_depth.py"
@@ -1031,18 +1073,18 @@
       "status": "active",
       "profiles": [
         "flash-next-q4/off",
-        "flash-next-q4/mtp"
+        "flash-next-q4/dflash2"
       ],
       "configuration": "cache-stalls",
       "vision_required": false,
       "tier": "release",
       "escalate": [
-        "src/cache/**",
-        "src/cli/serve/continuation_*",
-        "src/cli/serve/component_text_cache.*",
-        "src/cli/serve/component_cache_metrics.hpp",
-        "src/cli/serve/text_generation_scheduler.*",
-        "src/cli/serve/text_model_runner.*",
+        "src/runtime/cache/**",
+        "src/serving/*/continuation_*",
+        "src/serving/*/component_text_cache.*",
+        "src/serving/text/component_cache_metrics.hpp",
+        "src/serving/*/text_generation_scheduler.*",
+        "src/serving/*/text_model_runner.*",
         "src/models/qwen38_flash_next/continuation_*",
         "tests/functional/cache_stalls.py"
       ]
@@ -1066,12 +1108,12 @@
       "vision_required": false,
       "tier": "release",
       "escalate": [
-        "src/cache/**",
-        "src/cli/serve/continuation_*",
-        "src/cli/serve/component_text_cache.*",
-        "src/cli/serve/component_cache_metrics.hpp",
-        "src/cli/serve/text_generation_scheduler.*",
-        "src/cli/serve/text_model_runner.*",
+        "src/runtime/cache/**",
+        "src/serving/*/continuation_*",
+        "src/serving/*/component_text_cache.*",
+        "src/serving/text/component_cache_metrics.hpp",
+        "src/serving/*/text_generation_scheduler.*",
+        "src/serving/*/text_model_runner.*",
         "src/models/qwen38_flash_next/continuation_*",
         "tests/functional/cache_rotation.py"
       ]
@@ -1092,15 +1134,16 @@
       ],
       "status": "active",
       "configuration": "standard",
+      "isolation": "cache-fill",
       "vision_required": false,
       "tier": "release",
       "escalate": [
-        "src/cache/**",
-        "src/cli/serve/continuation_*",
-        "src/cli/serve/component_text_cache.*",
-        "src/cli/serve/component_cache_metrics.hpp",
-        "src/cli/serve/text_generation_scheduler.*",
-        "src/cli/serve/text_model_runner.*",
+        "src/runtime/cache/**",
+        "src/serving/*/continuation_*",
+        "src/serving/*/component_text_cache.*",
+        "src/serving/text/component_cache_metrics.hpp",
+        "src/serving/*/text_generation_scheduler.*",
+        "src/serving/*/text_model_runner.*",
         "src/models/qwen38_flash_next/continuation_*",
         "tests/functional/cache_concurrency.py"
       ]
@@ -1121,15 +1164,16 @@
       ],
       "status": "active",
       "configuration": "standard",
+      "isolation": "cache-fill",
       "vision_required": false,
       "tier": "release",
       "escalate": [
-        "src/cache/**",
-        "src/cli/serve/continuation_*",
-        "src/cli/serve/component_text_cache.*",
-        "src/cli/serve/component_cache_metrics.hpp",
-        "src/cli/serve/text_generation_scheduler.*",
-        "src/cli/serve/text_model_runner.*",
+        "src/runtime/cache/**",
+        "src/serving/*/continuation_*",
+        "src/serving/*/component_text_cache.*",
+        "src/serving/text/component_cache_metrics.hpp",
+        "src/serving/*/text_generation_scheduler.*",
+        "src/serving/*/text_model_runner.*",
         "src/models/qwen38_flash_next/continuation_*",
         "tests/functional/cache_shared_prefix.py"
       ]
@@ -1153,12 +1197,12 @@
       "vision_required": false,
       "tier": "release",
       "escalate": [
-        "src/cache/**",
-        "src/cli/serve/continuation_*",
-        "src/cli/serve/component_text_cache.*",
-        "src/cli/serve/component_cache_metrics.hpp",
-        "src/cli/serve/text_generation_scheduler.*",
-        "src/cli/serve/text_model_runner.*",
+        "src/runtime/cache/**",
+        "src/serving/*/continuation_*",
+        "src/serving/*/component_text_cache.*",
+        "src/serving/text/component_cache_metrics.hpp",
+        "src/serving/*/text_generation_scheduler.*",
+        "src/serving/*/text_model_runner.*",
         "src/models/qwen38_flash_next/continuation_*",
         "tests/functional/cache_bridge.py"
       ]
@@ -1270,6 +1314,7 @@
       ],
       "status": "active",
       "configuration": "standard",
+      "isolation": "server",
       "vision_required": false
     }
   },
@@ -1307,9 +1352,13 @@
         "qwen27-q8/off",
         "qwen27-q8/dflash2",
         "flash-next-q4/off",
-        "flash-next-q4/mtp",
+        "flash-next-q4/dflash2",
         "deepseek4/off",
-        "deepseek4/dspark"
+        "deepseek4/dspark",
+        "inkling-2-mini/off",
+        "inkling-2-mini/dflash2",
+        "qwen4-35b-a3b-q4/off",
+        "qwen4-35b-a3b-q4/mtp"
       ],
       "affects": [
         "*"
@@ -1320,10 +1369,11 @@
     {
       "id": "shared-runtime",
       "paths": [
-        "src/core/**",
-        "src/cli/**",
-        "src/cache/**",
-        "src/runtime/**"
+        "src/protocol/**",
+        "src/formats/**",
+        "src/runtime/**",
+        "src/platform/**",
+        "src/cli/**"
       ],
       "priority": 10,
       "profiles": [
@@ -1332,9 +1382,13 @@
         "qwen27-q8/off",
         "qwen27-q8/dflash2",
         "flash-next-q4/off",
-        "flash-next-q4/mtp",
+        "flash-next-q4/dflash2",
         "deepseek4/off",
-        "deepseek4/dspark"
+        "deepseek4/dspark",
+        "inkling-2-mini/off",
+        "inkling-2-mini/dflash2",
+        "qwen4-35b-a3b-q4/off",
+        "qwen4-35b-a3b-q4/mtp"
       ],
       "affects": [
         "*"
@@ -1361,9 +1415,13 @@
         "qwen27-q8/off",
         "qwen27-q8/dflash2",
         "flash-next-q4/off",
-        "flash-next-q4/mtp",
+        "flash-next-q4/dflash2",
         "deepseek4/off",
-        "deepseek4/dspark"
+        "deepseek4/dspark",
+        "inkling-2-mini/off",
+        "inkling-2-mini/dflash2",
+        "qwen4-35b-a3b-q4/off",
+        "qwen4-35b-a3b-q4/mtp"
       ],
       "affects": [
         "*"
@@ -1400,7 +1458,7 @@
       "priority": 10,
       "profiles": [
         "flash-next-q4/off",
-        "flash-next-q4/mtp"
+        "flash-next-q4/dflash2"
       ],
       "affects": [
         "*"
@@ -1438,7 +1496,7 @@
         "qwen27-q8/off",
         "qwen27-q8/dflash2",
         "flash-next-q4/off",
-        "flash-next-q4/mtp"
+        "flash-next-q4/dflash2"
       ],
       "affects": [
         "*"
@@ -1460,7 +1518,7 @@
         "qwen27-q8/off",
         "qwen27-q8/dflash2",
         "flash-next-q4/off",
-        "flash-next-q4/mtp"
+        "flash-next-q4/dflash2"
       ],
       "affects": [
         "vision"
@@ -1499,7 +1557,7 @@
       "priority": 20,
       "profiles": [
         "flash-next-q4/off",
-        "flash-next-q4/mtp"
+        "flash-next-q4/dflash2"
       ],
       "affects": [
         "continuation"
@@ -1510,10 +1568,10 @@
     {
       "id": "text-continuation",
       "paths": [
-        "src/cache/**",
-        "src/cli/serve/continuation_*",
-        "src/cli/serve/component_text_cache.hpp",
-        "src/cli/serve/component_cache_metrics.hpp"
+        "src/runtime/cache/**",
+        "src/serving/*/continuation_*",
+        "src/serving/text/component_text_cache.hpp",
+        "src/serving/text/component_cache_metrics.hpp"
       ],
       "priority": 20,
       "profiles": [
@@ -1522,9 +1580,13 @@
         "qwen27-q8/off",
         "qwen27-q8/dflash2",
         "flash-next-q4/off",
-        "flash-next-q4/mtp",
+        "flash-next-q4/dflash2",
         "deepseek4/off",
-        "deepseek4/dspark"
+        "deepseek4/dspark",
+        "inkling-2-mini/off",
+        "inkling-2-mini/dflash2",
+        "qwen4-35b-a3b-q4/off",
+        "qwen4-35b-a3b-q4/mtp"
       ],
       "affects": [
         "continuation"
@@ -1535,9 +1597,8 @@
     {
       "id": "structured-output",
       "paths": [
-        "src/core/json_constraint.*",
-        "src/core/json_schema_*",
-        "src/cli/serve/response_format.hpp"
+        "src/runtime/constraint/**",
+        "src/serving/text/response_format.hpp"
       ],
       "priority": 20,
       "profiles": [
@@ -1546,9 +1607,13 @@
         "qwen27-q8/off",
         "qwen27-q8/dflash2",
         "flash-next-q4/off",
-        "flash-next-q4/mtp",
+        "flash-next-q4/dflash2",
         "deepseek4/off",
-        "deepseek4/dspark"
+        "deepseek4/dspark",
+        "inkling-2-mini/off",
+        "inkling-2-mini/dflash2",
+        "qwen4-35b-a3b-q4/off",
+        "qwen4-35b-a3b-q4/mtp"
       ],
       "affects": [
         "structured",
@@ -1560,10 +1625,10 @@
     {
       "id": "sampling",
       "paths": [
-        "src/core/sampling.*",
-        "src/core/text_sampling_defaults.hpp",
-        "src/cli/sampling_options.hpp",
-        "src/cli/serve/sampling_request.hpp"
+        "src/runtime/sampling/sampling.*",
+        "src/runtime/sampling/text_sampling_defaults.hpp",
+        "src/cli/dispatch/src/sampling.rs",
+        "src/serving/text/sampling_request.hpp"
       ],
       "priority": 20,
       "profiles": [
@@ -1572,9 +1637,13 @@
         "qwen27-q8/off",
         "qwen27-q8/dflash2",
         "flash-next-q4/off",
-        "flash-next-q4/mtp",
+        "flash-next-q4/dflash2",
         "deepseek4/off",
-        "deepseek4/dspark"
+        "deepseek4/dspark",
+        "inkling-2-mini/off",
+        "inkling-2-mini/dflash2",
+        "qwen4-35b-a3b-q4/off",
+        "qwen4-35b-a3b-q4/mtp"
       ],
       "affects": [
         "sampling"
@@ -1585,8 +1654,9 @@
     {
       "id": "framing-and-stops",
       "paths": [
-        "src/cli/serve/quote_tracker.hpp",
-        "src/cli/serve/stop_sequences.hpp"
+        "src/serving/*/generation_parse.*",
+        "src/serving/text/generation_parse/**",
+        "src/serving/text/stop_sequences.hpp"
       ],
       "priority": 20,
       "profiles": [
@@ -1595,9 +1665,13 @@
         "qwen27-q8/off",
         "qwen27-q8/dflash2",
         "flash-next-q4/off",
-        "flash-next-q4/mtp",
+        "flash-next-q4/dflash2",
         "deepseek4/off",
-        "deepseek4/dspark"
+        "deepseek4/dspark",
+        "inkling-2-mini/off",
+        "inkling-2-mini/dflash2",
+        "qwen4-35b-a3b-q4/off",
+        "qwen4-35b-a3b-q4/mtp"
       ],
       "affects": [
         "framing",
@@ -1625,6 +1699,22 @@
       "ignored": false
     },
     {
+      "id": "inkling2-runtime",
+      "paths": [
+        "src/models/inkling2/**"
+      ],
+      "priority": 10,
+      "profiles": [
+        "inkling-2-mini/off",
+        "inkling-2-mini/dflash2"
+      ],
+      "affects": [
+        "*"
+      ],
+      "obligations": [],
+      "ignored": false
+    },
+    {
       "id": "qwen36-35b-moe",
       "paths": [
         "src/models/qwen/hip/kernels/moe.hip",
@@ -1646,6 +1736,22 @@
         "35B-A3B routed-expert prefill and decode, with images through the shared encoder."
       ],
       "ignored": false
+    },
+    {
+      "id": "qwen4-35b-a3b-runtime",
+      "paths": [
+        "src/models/qwen4_35b_a3b/**"
+      ],
+      "priority": 10,
+      "profiles": [
+        "qwen4-35b-a3b-q4/off",
+        "qwen4-35b-a3b-q4/mtp"
+      ],
+      "affects": [
+        "*"
+      ],
+      "obligations": [],
+      "ignored": false
     }
   ],
   "baseline_suites": [
@@ -1659,9 +1765,13 @@
       "qwen27-q8/off",
       "qwen27-q8/dflash2",
       "flash-next-q4/off",
-      "flash-next-q4/mtp",
+      "flash-next-q4/dflash2",
       "deepseek4/off",
-      "deepseek4/dspark"
+      "deepseek4/dspark",
+      "inkling-2-mini/off",
+      "inkling-2-mini/dflash2",
+      "qwen4-35b-a3b-q4/off",
+      "qwen4-35b-a3b-q4/mtp"
     ],
     "affects": [
       "*"

@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 
 import json
+from contextlib import redirect_stdout
 import io
 import os
+import subprocess
 import sys
 import tempfile
 import threading
@@ -24,6 +26,55 @@ from gufo.model_bench.servers import HipMemory, Server
 def check(condition, message):
     if not condition:
         raise AssertionError(message)
+
+# A subprocess keeps the suite bounded if executor shutdown ever deadlocks.
+subprocess.run(
+    [sys.executable, "-c", """
+import sys
+import threading
+from unittest.mock import patch
+
+sys.path.insert(0, sys.argv[1])
+from gufo import serving_bench
+
+def check_partial_launch(run, **kwargs):
+    original_start = threading.Thread.start
+    started = False
+    passed_gate = threading.Event()
+    error = RuntimeError("worker creation failed")
+
+    def wait_for_start(*, start_gate, **kwargs):
+        start_gate.wait()
+        passed_gate.set()
+
+    def start(thread):
+        nonlocal started
+        if started:
+            raise error
+        original_start(thread)
+        started = True
+
+    with patch.object(threading.Thread, "start", start), \\
+         patch.object(serving_bench, "run_request", wait_for_start):
+        try:
+            run(base_url="http://localhost", model="test", max_tokens=1,
+                temperature=0, timeout_seconds=1, concurrency=2,
+                repetition=0, **kwargs)
+        except RuntimeError as caught:
+            assert caught is error
+        else:
+            raise AssertionError("the original launch failure must propagate")
+        assert not passed_gate.is_set()
+
+check_partial_launch(serving_bench._run_round, prompt="test", run_nonce="test")
+check_partial_launch(
+    serving_bench._run_corpus_round, group_index=0,
+    cases=[serving_bench.PromptCase("id", "test", "test")] * 2,
+)
+""", str(ROOT / "tools")],
+    check=True,
+    timeout=10,
+)
 
 
 with tempfile.TemporaryDirectory() as temporary:
@@ -98,7 +149,8 @@ LLAMA_TIMINGS = {
 class FakeResponse:
     status = 200
 
-    def __init__(self, usage=None, timings=None, content=("one", " two")):
+    def __init__(self, usage=None, timings=None, content=("one", " two"),
+                 finish_reason=None):
         usage = GUFO_USAGE if usage is None else usage
         chunks = [
             {
@@ -123,6 +175,9 @@ class FakeResponse:
                     ]
                 }
             )
+        if finish_reason is not None:
+            chunks.append({"choices": [{"index": 0, "delta": {},
+                                        "finish_reason": finish_reason}]})
         final = {"choices": [], "usage": usage}
         if timings is not None:
             final["timings"] = timings
@@ -405,6 +460,22 @@ def neutral_benchmark(request, timeout):
 
 request_with(neutral_benchmark)
 
+# The terminal choice precedes the usage-only chunk. Retain the actual
+# reason rather than inferring EOS from [DONE] or a token count below the limit.
+for profile, usage in (("gufo", GUFO_USAGE), ("openai", OPENAI_USAGE)):
+    for reason in ("stop", "length", "tool_calls"):
+        observed = request_with(
+            lambda request, timeout: FakeResponse(
+                usage=usage, finish_reason=reason),
+            endpoint_profile=profile,
+        )
+        check(observed.finish_reason == reason,
+              "terminal finish reason survives the empty-choices usage chunk")
+        check(observed.public()["finish_reason"] == reason,
+              "public per-request samples retain the finish reason")
+check(request_with(fake_urlopen).finish_reason is None,
+      "a stream without a finish reason remains unknown")
+
 
 def overridden_benchmark(request, timeout):
     body = json.loads(request.data)
@@ -416,6 +487,53 @@ def overridden_benchmark(request, timeout):
 
 request_with(overridden_benchmark,
              extra_body={"temperature": .7, "presence_penalty": .5, "top_k": 7})
+
+
+# Raw text completions: /v1/completions with the prompt as is, streamed text
+# chunks, and Gufo usage without the chat endpoint's `gufo` block.
+class FakeTextResponse(FakeResponse):
+    def __init__(self, usage, finish_reason=None):
+        super().__init__(usage=usage, content=())
+        chunks = [{"choices": [{"index": 0, "text": part, "finish_reason": None}]}
+                  for part in ("one", " two")]
+        if finish_reason is not None:
+            chunks.append({"choices": [{"index": 0, "text": "",
+                                        "finish_reason": finish_reason}]})
+        chunks.append({"choices": [], "usage": usage})
+        self.lines = []
+        for chunk in chunks:
+            self.lines.extend([f"data: {json.dumps(chunk)}\n".encode(), b"\n"])
+        self.lines.extend([b"data: [DONE]\n", b"\n"])
+
+
+def fake_urlopen_raw(request, timeout):
+    del timeout
+    body = json.loads(request.data)
+    check(request.full_url.endswith("/v1/completions"),
+          "raw requests use the text completion endpoint")
+    check(body["prompt"] == "p" and "messages" not in body,
+          "raw requests send the prompt without chat messages")
+    return FakeTextResponse({**OPENAI_USAGE, "prompt_tokens_details": {"cached_tokens": 2}})
+
+
+raw = request_with(fake_urlopen_raw, raw=True)
+for reason in ("stop", "length"):
+    observed = request_with(
+        lambda request, timeout: FakeTextResponse(
+            OPENAI_USAGE, finish_reason=reason),
+        raw=True,
+    )
+    check(observed.finish_reason == reason,
+          "raw text completions retain the terminal finish reason")
+check(raw.completion_tokens == 2 and raw.cached_prompt_tokens == 2
+      and raw.prefill_tokens == 10,
+      "raw usage without a gufo block takes prefill from the token counts")
+try:
+    request_with(fake_urlopen, raw=True, messages=[{"role": "user", "content": "p"}])
+except ValueError:
+    pass
+else:
+    raise AssertionError("raw requests reject chat messages")
 
 
 
@@ -447,12 +565,34 @@ check(
 )
 check(llama.server_inter_token_ms == 10.0, "llama ITL derived from timings")
 
+partial = dict(LLAMA_TIMINGS)
+del partial["prompt_n"]
+cached = request_with(
+    lambda request, timeout: FakeResponse(usage=OPENAI_USAGE, timings=partial),
+    endpoint_profile="openai",
+)
+check(
+    cached.cached_prompt_tokens == 2 and cached.prefill_tokens == 10,
+    "partial timings account for the cache before filling in prefill tokens",
+)
+
 try:
     request_with(fake_urlopen_llama, endpoint_profile="gufo")
 except RuntimeError as exception:
     check("incompatible schema" in str(exception), "gufo profile is strict")
 else:
     raise AssertionError("gufo profile must reject a missing gufo block")
+
+mismatch = request_with(
+    lambda request, timeout: FakeResponse(
+        usage=OPENAI_USAGE, timings={**LLAMA_TIMINGS, "predicted_n": 4}
+    ),
+    endpoint_profile="openai",
+)
+check(
+    mismatch.server_inter_token_ms is None and mismatch.decode_ms == 10,
+    "mismatched token counts leave the derived interval unavailable",
+)
 
 # Aggregate throughput: total completion tokens over the slowest request.
 fast = serving_bench.RequestObservation(
@@ -732,6 +872,15 @@ check(
     "external reference identity is recorded without hashes",
 )
 
+# Empty completions have no draft-per-output rate, even within a report that
+# also contains measured categories.
+summary = diverging_report["results"]["c1"]["categories"]["code"]
+with patch.dict(summary, {"draftedPerOutputToken": None}):
+    printed = io.StringIO()
+    with redirect_stdout(printed):
+        serving_bench.print_human(diverging_report)
+    check("draft/output=-" in printed.getvalue(), "missing category rate renders as '-'")
+
 # Suite category filters.
 with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as handle:
     json.dump(
@@ -994,6 +1143,56 @@ with tempfile.TemporaryDirectory() as directory:
           "loading records its actual speculative execution mode")
     session.reference_version.assert_called_once_with("mtp")
 
+# A model without a speculative mode omits the block: its loading table
+# loads autoregressively and its cards still render.
+with tempfile.TemporaryDirectory() as directory:
+    config = load_config(ROOT, "qwen3.8-flash-next")
+    del config.data["speculative"]
+    config.artifacts_override = Path(directory)
+    config.files = {"gguf": {"default": Path(__file__)}}
+    session = Session(
+        config, "gufo", gufo_binary=Path("gufo"), reference_binary="llama-server",
+        source={"revision": "a" * 40, "dirty": False}, fingerprint={},
+        log_dir=Path(directory), document="", todo_only=False,
+    )
+    server = MagicMock(ready_seconds=0.25)
+    server.command = ["gufo"]
+    session.server = MagicMock(return_value=server)
+    session.reference_version = MagicMock(return_value=None)
+    session.store = MagicMock()
+    with patch("gufo.model_bench.llm.drop_file_cache"), \
+            patch("gufo.model_bench.llm.wait_process_exit"), \
+            patch("sys.stdout", new=io.StringIO()):
+        run_loading(session, config.table("loading"))
+    check(session.server.call_args.kwargs["mode"] == "ar"
+          and session.store.call_args.args[1]["mode"] == "ar",
+          "loading without a speculative block runs autoregressively")
+    for table_id in ("single-ar", "multi-ar", "loading", "memory"):
+        layout_for(config, config.table(table_id))
+
+# raw-copy: the prefix is stored by a raw one-token completion, then the
+# measured raw request continues it with the passage and the copy cue.
+with tempfile.TemporaryDirectory() as directory:
+    config = load_config(ROOT, "qwen3.8-flash-next")
+    config.artifacts_override = Path(directory)
+    session = Session(
+        config, "gufo", gufo_binary=Path("gufo"), reference_binary="llama-server",
+        source={"revision": "a" * 40, "dirty": False}, fingerprint={},
+        log_dir=Path(directory), document="", todo_only=False, fresh=True,
+    )
+    session.request = MagicMock(return_value=MagicMock(
+        prefill_tokens=2048, cached_prompt_tokens=4096, completion_tokens=128))
+    session.chat_text = MagicMock()
+    _measure_depth(session, "http://unused", MagicMock(overhead=12, ratio=1.3), depth=4096,
+                   prompt_tokens=2048, output_tokens=128, fraction=0.005,
+                   seed=1, repetition=0, task="raw-copy")
+    warm, measured = session.request.call_args_list
+    check(warm.kwargs["raw"] and warm.args[2] == 1 and measured.kwargs["raw"]
+          and measured.args[1].startswith(warm.args[1])
+          and measured.args[1].endswith("repeated word for word:\n\n")
+          and "messages" not in measured.kwargs and not session.chat_text.called,
+          "raw-copy stores the prefix raw and continues it with the copy cue")
+
 # Single-user d0 and concurrency C1 must send the same pp2048 prompt.
 with tempfile.TemporaryDirectory() as directory:
     config = load_config(ROOT, "qwen3.8-flash-next")
@@ -1167,5 +1366,14 @@ cohort = {"samples": [sample.public(), sample.public()], "rounds": [{"sampleCoun
 cohort_metrics(log + log.replace("0.010s", "0.020s"), cohort, 2)
 check(_serving_rate({"results": {"c2": cohort}}, 2) == 300,
       "concurrency sums logged per-request rates without inventing client/log ID mapping")
+
+import hashlib
+plain = serving_bench._completion_sha256([], ["Hel", "lo"])
+check(plain == hashlib.sha256(b"Hello").hexdigest(),
+      "a completion without reasoning keeps its plain content hash")
+thought = serving_bench._completion_sha256(["think"], [])
+check(thought != hashlib.sha256(b"").hexdigest()
+      and thought != serving_bench._completion_sha256(["other"], []),
+      "streamed reasoning is part of the hash, so thought-only completions differ")
 
 print("Serving benchmark harness tests passed.")

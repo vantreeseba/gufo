@@ -1,12 +1,12 @@
 #include <hip/hip_bfloat16.h>
 #include <hip/hip_runtime.h>
 #include <hipblas/hipblas.h>
-#include <openssl/evp.h>
 
 #include <algorithm>
 #include <array>
 #include <atomic>
 #include <bit>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <mutex>
@@ -15,9 +15,11 @@
 #include <unordered_map>
 #include <utility>
 
-#include "src/core/gguf_reader.hpp"
-#include "src/core/hip/host_allocations.hpp"
-#include "src/core/hip/managed_alloc.hpp"
+#include "src/platform/crypto/sha256.hpp"
+#include "src/formats/gguf/cpp/gguf_reader.hpp"
+#include "src/runtime/hip/host_allocations.hpp"
+#include "src/runtime/hip/managed_alloc.hpp"
+#include "src/runtime/logging/logging.hpp"
 #include "src/families/qwen/kernels/ops/gemm.hpp"
 #include "src/families/qwen/vision/encoder.hpp"
 
@@ -569,7 +571,7 @@ struct Encoder::Impl {
         reader->GetMetadataFloat32(
             "clip.vision.attention.layer_norm_epsilon") != 1e-6F) {
       throw std::invalid_argument(
-          "vision sidecar does not match the Qwen3.8 model");
+          "vision sidecar does not match the Qwen model");
     }
     for (const auto key : {"clip.vision.image_mean", "clip.vision.image_std"}) {
       const auto* value = reader->FindMetadata(key);
@@ -785,27 +787,14 @@ std::uint32_t Encoder::TargetWidth(const core::GgufReader& target) {
 }
 const std::string& Encoder::identity() const {
   std::call_once(impl_->identity_once, [&] {
-    // Hash the complete projector once. OpenSSL uses the CPU's SHA
+    // Hash the complete projector once. The hasher uses the CPU's SHA
     // instructions, avoiding seconds of scalar hashing on the first image.
-    const std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)> hash(
-        EVP_MD_CTX_new(), EVP_MD_CTX_free);
-    if (!hash || EVP_DigestInit_ex(hash.get(), EVP_sha256(), nullptr) != 1)
-      throw std::runtime_error("cannot initialize vision fingerprint");
+    crypto::Sha256Hasher hash;
     for (const auto& region : impl_->reader->GetMappedRegions()) {
-      if (EVP_DigestUpdate(hash.get(), region.data, region.size) != 1)
-        throw std::runtime_error("cannot hash vision projector");
+      hash.Update(std::span(static_cast<const std::uint8_t*>(region.data),
+                            region.size));
     }
-    std::array<unsigned char, 32> digest{};
-    unsigned length = 0;
-    if (EVP_DigestFinal_ex(hash.get(), digest.data(), &length) != 1 ||
-        length != digest.size())
-      throw std::runtime_error("cannot finish vision fingerprint");
-    constexpr std::string_view hex = "0123456789abcdef";
-    impl_->identity.reserve(digest.size() * 2);
-    for (const auto byte : digest) {
-      impl_->identity.push_back(hex[byte >> 4]);
-      impl_->identity.push_back(hex[byte & 15]);
-    }
+    impl_->identity = hash.FinishHex();
   });
   return impl_->identity;
 }
@@ -953,5 +942,33 @@ std::shared_ptr<const Encoder::Embedding> Encoder::Encode(
   observe("embedding", embedding->data_,
           std::size_t{merged} * embedding->width_);
   return embedding;
+}
+
+void PrepareForServing(const std::shared_ptr<Encoder>& encoder) {
+  if (!encoder)
+    return;
+  using Clock = std::chrono::steady_clock;
+  const auto started = Clock::now();
+  (void)encoder->identity();
+  const auto hashed = Clock::now();
+  try {
+    encoder->Upload();
+  } catch (const std::exception& e) {
+    throw std::runtime_error(
+        std::string("could not upload the Qwen vision sidecar: ") + e.what());
+  }
+  const auto uploaded = Clock::now();
+  std::size_t heap_free = 0, heap_total = 0;
+  (void)hipMemGetInfo(&heap_free, &heap_total);
+  using Milliseconds = std::chrono::duration<double, std::milli>;
+  server::Logger::Info(
+      "loader",
+      "event=vision_prepared resident_bytes=" +
+          std::to_string(encoder->ResidentBytes()) + " identity_ms=" +
+          std::to_string(Milliseconds(hashed - started).count()) +
+          " upload_ms=" +
+          std::to_string(Milliseconds(uploaded - hashed).count()) +
+          " device_heap_free_bytes=" + std::to_string(heap_free) + " " +
+          server::Logger::MemoryStatus());
 }
 }  // namespace gufo::models::qwen::vision

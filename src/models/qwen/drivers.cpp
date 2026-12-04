@@ -22,20 +22,20 @@
 #include <vector>
 
 #include "gufo/ext/crypto.hpp"
+#include "gufo/ext/families/qwen/control_tokens/control_tokens.hpp"
+#include "gufo/ext/families/qwen/text/chat_template.hpp"
+#include "gufo/ext/families/qwen/text/tokenizer.hpp"
+#include "gufo/ext/families/qwen/vision/encoder.hpp"
+#include "gufo/ext/families/qwen/vision/prompt.hpp"
 #include "gufo/ext/text.hpp"
 #include "src/families/qwen/config/qwen_config.hpp"
-#include "src/families/qwen/control_tokens/control_tokens.hpp"
 #include "src/families/qwen/hip_common/execution_policy.hpp"
-#include "src/families/qwen/text/chat_template.hpp"
-#include "src/families/qwen/text/tokenizer.hpp"
-#include "src/families/qwen/vision/encoder.hpp"
-#include "src/families/qwen/vision/prompt.hpp"
 #include "src/models/qwen/generator.hpp"
 #include "src/models/qwen/hip/dflash.hpp"
 #include "src/models/qwen/hip/executor.hpp"
 #include "src/models/qwen/hip/mtp.hpp"
 #include "src/models/qwen/hip/qwen_speculative_verifier.hpp"
-#include "src/testing/compare/logit_comparator.hpp"
+#include "src/tooling/logit_compare/logit_comparator.hpp"
 
 namespace gufo::models::qwen {
 namespace {
@@ -177,14 +177,9 @@ static std::optional<gufo::ReasoningEffort> ParseReasoningEffort(
 static gufo::ReasoningOptions PromptReasoningOptions(
     const ext::TextPromptOptions& options) {
   gufo::ReasoningOptions reasoning;
-  if (options.reasoning_mode == "on") {
-    reasoning.enabled = true;
-  } else if (options.reasoning_mode == "off") {
-    reasoning.enabled = false;
-  }
+  reasoning.enabled = options.thinking_mode();
   if (options.reasoning_effort != "auto") {
     reasoning.effort = ParseReasoningEffort(options.reasoning_effort);
-    reasoning.enabled = true;
   }
   if (options.preserve_thinking == "on") {
     reasoning.preserve_thinking = true;
@@ -234,7 +229,7 @@ std::shared_ptr<const models::qwen::vision::Prompt> PrepareVision(
     const tokenization::QwenTokenizer& tokenizer,
     std::span<const tokenization::ChatMessage> messages,
     const std::shared_ptr<models::qwen::vision::Encoder>& encoder,
-    tokenization::QwenTemplateDialect dialect) {
+    tokenization::QwenChatDialect dialect) {
   if (!encoder)
     throw std::invalid_argument(
         "image input requires a matching --mmproj sidecar");
@@ -593,6 +588,7 @@ int RunQwenBenchmarkImpl(
           dflash_verifier->RestoreSnapshot(*prepared_draft);
       }
       HIP_CHECK(hipDeviceSynchronize());
+      return 0;
     };
 
     for (const std::size_t p_len : opt.n_prompts) {
@@ -611,6 +607,7 @@ int RunQwenBenchmarkImpl(
                                              static_cast<std::uint32_t>(depth));
         }
         HIP_CHECK(hipDeviceSynchronize());
+        return 0;
       };
       restore_depth();
       prefill();
@@ -783,7 +780,7 @@ int RunQwenPromptImpl(const ext::TextPromptOptions& opt,
   const std::shared_ptr<const core::GgufReader> reader =
       std::shared_ptr<const core::GgufReader>(
           std::shared_ptr<const core::GgufReader>{}, &reader_ref);
-  const auto dialect = tokenization::DetectQwenTemplateDialect(reader_ref);
+  const auto dialect = tokenization::DetectQwenChatDialect(reader_ref);
   std::string err;
   std::string rendered_prompt = opt.prompt_text;
   std::vector<tokenization::ContentSpan> content_spans;
@@ -934,7 +931,7 @@ int RunQwenPromptImpl(const ext::TextPromptOptions& opt,
 int RunQwenChatImpl(const ext::TextPromptOptions& opt,
                     const core::GgufReader& reader,
                     std::chrono::steady_clock::time_point model_load_start) {
-  const auto dialect = tokenization::DetectQwenTemplateDialect(reader);
+  const auto dialect = tokenization::DetectQwenChatDialect(reader);
   const tokenization::QwenTokenizer* tokenizer = nullptr;
   std::string architecture;
   std::unique_ptr<models::QwenGenerator> generator;

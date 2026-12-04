@@ -27,7 +27,7 @@
 #include "src/models/deepseek_v4_flash/chat_template.hpp"
 #include "src/models/deepseek_v4_flash/dspark_sampler.hpp"
 #include "src/models/deepseek_v4_flash/engine.hpp"
-#include "src/testing/compare/logit_comparator.hpp"
+#include "src/tooling/logit_compare/logit_comparator.hpp"
 
 namespace gufo::models::deepseek_v4_flash {
 namespace {
@@ -643,14 +643,9 @@ static std::optional<gufo::ReasoningEffort> ParseReasoningEffort(
 static gufo::ReasoningOptions PromptReasoningOptions(
     const ext::TextPromptOptions& options) {
   gufo::ReasoningOptions reasoning;
-  if (options.reasoning_mode == "on") {
-    reasoning.enabled = true;
-  } else if (options.reasoning_mode == "off") {
-    reasoning.enabled = false;
-  }
+  reasoning.enabled = options.thinking_mode();
   if (options.reasoning_effort != "auto") {
     reasoning.effort = ParseReasoningEffort(options.reasoning_effort);
-    reasoning.enabled = true;
   }
   if (options.preserve_thinking == "on") {
     reasoning.preserve_thinking = true;

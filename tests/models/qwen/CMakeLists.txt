@@ -17,6 +17,8 @@ add_qwen_cpu_test(qwen_vision_cache_test
 add_qwen_cpu_test(qwen_tokenizer_test
   tests/models/qwen/tokenization/tokenizer_test.cpp
   "cpu;tokenization;qwen")
+target_compile_definitions(qwen_tokenizer_test PRIVATE
+  GUFO_QWEN3_SPLIT_GOLDENS="${PROJECT_SOURCE_DIR}/tests/fixtures/tokenization/qwen3_split_goldens.json")
 add_qwen_cpu_test(qwen_chat_template_test
   tests/models/qwen/tokenization/chat_template_test.cpp
   "cpu;tokenization;chat_template")
@@ -52,7 +54,7 @@ add_qwen_cpu_test(qwen_l1_ssm_module_test
   "cpu;models;qwen;module;ssm")
 
 # These four report candidate logits through the shared comparison support
-# (src/testing/compare) via tests/testing/test_common.hpp.
+# (src/tooling/logit_compare) via tests/support/test_common.hpp.
 target_link_libraries(qwen_oracle_test PRIVATE gufo_compare)
 target_link_libraries(qwen_l1_norm_module_test PRIVATE gufo_compare)
 target_link_libraries(qwen_l1_ffn_module_test PRIVATE gufo_compare)
@@ -86,6 +88,11 @@ if (ENGINE_ENABLE_HIP)
   add_qwen_hip_test(qwen_prompt_hidden_buffer_test
     tests/models/qwen/hip/prompt_hidden_buffer_test.cpp
     "hip;gpu;qwen")
+  # TextModelRunner::EncodeHiddenStates on GUFO_QWEN_HIDDEN_MODEL, optionally
+  # against tools/qwen27b/hidden_state_reference.py output.
+  add_qwen_hip_test(qwen_text_hidden_states_test
+    tests/models/qwen/hip/text_hidden_states_test.cpp
+    "hip;gpu;qwen;external-model")
 
   add_qwen_hip_test(qwen_gpu_ops_test
     tests/models/qwen/hip/basic/blas_ops_test.cpp
