@@ -39,3 +39,8 @@ llama.cpp's own GPU and CPU paths do. Keeping Q6_K as stored moves mean KL by
 +0.00025 (95% interval [+0.00003, +0.00048], 64-token blocks), about 1.5% of
 that gap, while median and 99th-percentile KL fall slightly and NLL is
 unchanged (−0.00002 ± 0.0014).
+
+The fused mixer's geometry guards change no arithmetic: greedy `output_sha256`
+is identical at depth 0 and 8,192 for both checkpoints before and after, and
+`qwen4exp.hc_mix_ops`, `decode_graph` and `wide_verification` pass unchanged.
+
