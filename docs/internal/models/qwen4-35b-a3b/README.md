@@ -42,6 +42,10 @@ Attention, indexer, DeltaNet head and PLE n-gram shapes are the same.
   its one scale. The 16/48-row kernel rejects Q6_K: its rows differed from
   the 128-row kernel's in about 1 of 10,000 F16 outputs, which would make
   prefill depend on the chunking.
+- llama.cpp's own Q8_0 conversion (`ggml-org/Qwen4-35B-A3B-GGUF`) keeps the
+  HC mixers' `down` and `up` at BF16. The upload re-encodes them as Q8_0, the
+  format the fast mixer paths read (`Executor::FusedMixer` in decode, the
+  wide W8A8 route in prefill); at BF16 they would run as separate kernels.
 - The Q6_K output head is kept as stored: every head row runs
   `qwen4exp_mmq_q6_K_dense_vec_preq` in launches of up to eight rows, so a row's
   logits do not depend on the batch width. A Q8_0 re-encoding of it feeds
