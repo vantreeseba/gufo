@@ -2,8 +2,8 @@
 
 As of December 6, 2026 (Gufo columns; llama.cpp as of December 4).
 
-`gufo bench -p 2048 -n 128 -r 2` (release build) against `llama-bench -fa 1`
-at llama.cpp `59b71652`, ROCm 10.1, Strix Halo 128 GB.
+`gufo bench -p 2048 -n 128 -r 2` at revision `616aafff` (release build) against
+`llama-bench -fa 1` at llama.cpp `59b71652`, ROCm 10.1, Strix Halo 128 GB.
 
 | Depth | Gufo pp | llama.cpp pp | Gufo tg | llama.cpp tg |
 | ---: | ---: | ---: | ---: | ---: |
@@ -11,9 +11,7 @@ at llama.cpp `59b71652`, ROCm 10.1, Strix Halo 128 GB.
 | 8,192 | 3501 | 1119 | 57.4 | 40.0 |
 | 32,768 | 3296 | 752 | 57.2 | 35.4 |
 
-MTP decodes 74–77 tok/s at depth 0 on the same bench text (47 of 93 drafts
-accepted). An AR decode step reads about 3.0 GB of weights (about 170 GB/s at
-58 tok/s).
+An AR decode step reads about 3.14 GB of weights, 187.8 GB/s at 59.8 tok/s.
 
 MTP over the same bench text (`-p 2048 -n 128 -r 3`): the model file's own
 Q5_K MTP block (re-encoded as Q8_0 at upload) 82.1 tok/s with 56 of 100
@@ -105,3 +103,11 @@ bench text: 82.9 → 86.7 tok/s (56 of 100 → 60 of 103 drafts accepted; the
 Q6_K experts change the text). Served greedy MTP over the 11 prompts of
 `docs/internal/models/qwen3.8-27b/artifacts/speculative-corpus.json`
 (256 tokens, one session): geometric mean 93.7 → 94.5 tok/s.
+
+Speculative decoding over the same bench text (`--speculative mtp`, `-r 2`):
+prefill keeps 3,534 tok/s at depth 0, 3,333 at 8,192 and 3,147 at 32,768, and
+decode reaches 83.5 tok/s at depth 0 with 56 of 100 drafts accepted. Deeper
+depths on this repetitive text mostly copy the context (221 and 178 tok/s), so
+the neural chain is measured on a one-off prose prompt instead: 89.5 tok/s at
+the same acceptance. The separate Q8_0 sidecar scores 2,029 tok/s prefill and
+203 tok/s decode on the copy-heavy bench text, 62.1 tok/s on the prose prompt.
