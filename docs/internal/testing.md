@@ -47,7 +47,10 @@ Each Rust component is a crate in the Cargo workspace of the root
 links them into the one static library C++ links, so the standard library is
 linked once. The workspace uses the toolchain pinned in `rust-toolchain.toml`.
 `nix build .#checks.x86_64-linux.rust` checks rustfmt, clippy and all workspace
-unit tests offline. `nix flake check` includes it; the CMake `check-pr` target does not lint Rust.
+unit tests offline. The workspace `rust-version` is the oldest toolchain Gufo
+promises to build with; `nix build .#checks.x86_64-linux.rust-msrv` type-checks
+the workspace with it. `nix flake check` includes both; the CMake `check-pr`
+target does not lint Rust.
 Outside Nix, run:
 
 ```sh
@@ -484,7 +487,9 @@ python3 tools/ci/check-target-graph.py --report build/<dir>/gufo-link-graph.json
 (`cmake/TargetGraph.cmake`) and holds the transitive link closure of every
 model and support library declared in a `library.json`, plus `gufo_core`,
 `gufo_cache`, `gufo_cache_hip` and `gufo_ext_runtime`. Only explicitly allow-listed HIP libraries may be listed under `absent`,
-and only when the report records `hip: false`; missing protected names fail.
+and only when the report records `hip: false`. Libraries of extensions that
+`GUFO_EXTENSIONS` excludes are listed under `unselected`; missing protected
+names fail.
 Unsupported interface expressions fail configuration. The checker itself has unit coverage in `tests/tools/`.
 
 `ext_runtime_neutral_contracts_test` builds inside the isolated extension
@@ -536,6 +541,7 @@ timing runs are not the default development loop.
 Model-owned procedures and outstanding qualification gaps live with the model:
 
 - [DeepSeek V4 Flash](models/deepseek-v4-flash/QUALITY.md)
+- [DeepSeek V4.1 Flash](models/deepseek-v4.1-flash/QUALITY.md)
 - [Qwen3.8 27B](models/qwen3.8-27b/QUALITY.md)
 - [Qwen3.8 Flash-Next](models/qwen3.8-flash-next/QUALITY.md)
 - [MiniMax H3](models/minimax-h3/QUALITY.md)

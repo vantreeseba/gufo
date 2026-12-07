@@ -14,12 +14,12 @@
 #include "src/models/qwen/hip/ops/moe.hpp"
 #include "src/models/qwen/hip/ops/moe_routed.hpp"
 #include "src/models/qwen/modules/moe.hpp"
-#include "src/models/qwen38_flash_next/kernels/rocm/kernels.hpp"
+#include "src/families/qwen/qwen4exp_engine/rocm/kernels.hpp"
 
 namespace gufo::hip {
 namespace {
 
-namespace qfn = models::qwen38_flash_next::rocm;
+namespace qfn = models::qwen4exp::rocm;
 namespace routed = moe_routed;
 
 /// Host side of the routed F16 expert path: the per-expert counts come back

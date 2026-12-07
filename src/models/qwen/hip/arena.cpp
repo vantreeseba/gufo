@@ -14,7 +14,7 @@
 #include <type_traits>
 #include <utility>
 
-#include "qfn_mmq.h"
+#include "qwen4exp_mmq.h"
 #include "src/families/qwen/hip_common/attention_policy.hpp"
 #include "src/families/qwen/kernels/ops/gemm.hpp"
 #include "src/models/qwen/hip/executor.hpp"
@@ -562,8 +562,9 @@ gufo::mem::StateDeclaration QwenGpuArena::DeclareState(
 std::size_t QwenGpuArena::KvBytes(const core::ModelConfig& config,
                                   std::uint32_t max_context,
                                   QwenExecutionPolicy policy) {
-  return DeclareState(config, max_context, policy)
-      .ContextBytes(gufo::mem::StateBytes::kSize);
+  const auto count = gufo::mem::DemandMapped() ? gufo::mem::StateBytes::kPages
+                                               : gufo::mem::StateBytes::kSize;
+  return DeclareState(config, max_context, policy).ContextBytes(count);
 }
 
 std::size_t QwenGpuArena::RecurrentStateBytes(const core::ModelConfig& config,
@@ -1457,7 +1458,7 @@ void QwenGpuArena::FreeAll() noexcept {
   hipblaslt_gemm.reset();
   if (stream != nullptr) {
     // Free the routed-expert MMQ scratch this stream may own (gufo-org#707).
-    qfn_mmq_release_stream(stream);
+    qwen4exp_mmq_release_stream(stream);
     LogCleanupError(hipStreamDestroy(stream));
   }
 

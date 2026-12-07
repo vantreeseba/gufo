@@ -15,7 +15,7 @@
 #include <tuple>
 #include <vector>
 
-#include "qfn_mmq.h"
+#include "qwen4exp_mmq.h"
 #include "src/families/qwen/kernels/ops/gemm.hpp"
 #include "src/families/qwen/kernels/ops/norm_residual.hpp"
 #include "src/families/qwen/kernels/ops/ssm.hpp"
@@ -25,7 +25,7 @@
 #include "src/models/qwen/hip/ops/moe.hpp"
 #include "src/models/qwen/hip/ops/moe_routed.hpp"
 #include "src/models/qwen/modules/moe.hpp"
-#include "src/models/qwen38_flash_next/kernels/rocm/kernels.hpp"
+#include "src/families/qwen/qwen4exp_engine/rocm/kernels.hpp"
 #include "src/runtime/hip/hip_utils.hpp"
 #include "src/runtime/model/model_config.hpp"
 #include "src/runtime/quant/ggml_dequant.hpp"
@@ -333,12 +333,12 @@ void CheckDecodeMoe(const Fixture& f, hipStream_t stream, bool force_fallback) {
 
   // Routed experts.
   if (!force_fallback) {
-    const int rc = qfn_mmq_moe_gated_vec(
+    const int rc = qwen4exp_mmq_moe_gated_vec(
         static_cast<int>(GgmlType::kQ8_0), d_gate_q.data(), d_up_q.data(),
         d_x.data(), d_ids.data(), d_gate_e.data(),
         static_cast<int>(f.kExpertFf), static_cast<int>(f.kHidden), 1,
         static_cast<int>(f.kExperts), static_cast<int>(f.kUsed), stream);
-    Expect(rc == 0, "qfn_mmq_moe_gated_vec failed");
+    Expect(rc == 0, "qwen4exp_mmq_moe_gated_vec failed");
   } else {
     gufo::hip::LaunchMoeSlotSwigluGemv(
         d_gate_q.data(), GgmlType::kQ8_0, d_up_q.data(), GgmlType::kQ8_0,
@@ -364,12 +364,12 @@ void CheckDecodeMoe(const Fixture& f, hipStream_t stream, bool force_fallback) {
   std::cout << (force_fallback ? "fallback" : "mmq") << " gated experts: OK\n";
 
   if (!force_fallback) {
-    const int rc = qfn_mmq_moe_vec(
+    const int rc = qwen4exp_mmq_moe_vec(
         static_cast<int>(GgmlType::kQ8_0), d_down_q.data(), d_gate_e.data(),
         d_ids.data(), d_down_e.data(), static_cast<int>(f.kHidden),
         static_cast<int>(f.kExpertFf), static_cast<int>(f.kUsed),
         static_cast<int>(f.kExperts), 1, stream, nullptr, nullptr);
-    Expect(rc == 0, "qfn_mmq_moe_vec failed");
+    Expect(rc == 0, "qwen4exp_mmq_moe_vec failed");
   } else {
     gufo::hip::LaunchMoeSlotGemv(d_down_q.data(), GgmlType::kQ8_0,
                                  d_gate_e.data(), d_ids.data(), d_down_e.data(),
@@ -712,7 +712,7 @@ float Fp16BitsToFloat(std::uint16_t h) {
 /// difference is the F16 rounding of the activation rows (and, for the K
 /// quants, of the sub-block scale).
 void CheckRoutedF16(hipStream_t stream) {
-  namespace qfn = gufo::models::qwen38_flash_next::rocm;
+  namespace qfn = gufo::models::qwen4exp::rocm;
   namespace routed = gufo::hip::moe_routed;
   for (const RoutedFormat& format : kRoutedFormats) {
     const GgmlType type = format.type;
@@ -883,7 +883,7 @@ void CheckRoutedF16(hipStream_t stream) {
 /// Paired routed gate/up (SwiGLU in the epilogue, F16 out) against
 /// silu(gate) * up from two per-slot GEMVs on the same weights.
 void CheckRoutedPair(hipStream_t stream) {
-  namespace qfn = gufo::models::qwen38_flash_next::rocm;
+  namespace qfn = gufo::models::qwen4exp::rocm;
   namespace routed = gufo::hip::moe_routed;
   constexpr std::uint32_t kExperts = 64;
   constexpr std::uint32_t kUsed = 8;
@@ -1055,12 +1055,12 @@ void CheckMmqKQuants(hipStream_t stream) {
           d_gate.data(), type, d_up.data(), type, d_x.data(), d_ids.data(),
           d_act_ref.data(), kFf, kHidden, slots, kUsed, stream);
       Expect(
-          qfn_mmq_moe_gated_vec(
+          qwen4exp_mmq_moe_gated_vec(
               static_cast<int>(type), d_gate.data(), d_up.data(), d_x.data(),
               d_ids.data(), d_act.data(), static_cast<int>(kFf),
               static_cast<int>(kHidden), static_cast<int>(tokens),
               static_cast<int>(kExperts), static_cast<int>(kUsed), stream) == 0,
-          "qfn_mmq_moe_gated_vec rejected the K-quant shape");
+          "qwen4exp_mmq_moe_gated_vec rejected the K-quant shape");
       HIP_CHECK(hipStreamSynchronize(stream));
       compare(d_act_ref.CopyToHost(), d_act.CopyToHost(), "gate/up", type_name,
               tokens);
@@ -1069,12 +1069,12 @@ void CheckMmqKQuants(hipStream_t stream) {
       gufo::hip::LaunchMoeSlotGemv(d_down.data(), type, d_act_ref.data(),
                                    d_ids.data(), d_down_ref.data(), kHidden,
                                    kFf, slots, 1, stream);
-      Expect(qfn_mmq_moe_vec(
+      Expect(qwen4exp_mmq_moe_vec(
                  static_cast<int>(type), d_down.data(), d_act_ref.data(),
                  d_ids.data(), d_down_got.data(), static_cast<int>(kHidden),
                  static_cast<int>(kFf), static_cast<int>(slots),
                  static_cast<int>(kExperts), 1, stream, nullptr, nullptr) == 0,
-             "qfn_mmq_moe_vec rejected the K-quant shape");
+             "qwen4exp_mmq_moe_vec rejected the K-quant shape");
       HIP_CHECK(hipStreamSynchronize(stream));
       compare(d_down_ref.CopyToHost(), d_down_got.CopyToHost(), "down",
               type_name, tokens);
@@ -1290,13 +1290,13 @@ void CheckDecodeBatchInvariance(hipStream_t stream) {
       if (type == GgmlType::kQ8_0) {
         for (std::size_t row = 0; row < rows; row += kGatedVecMaxRows) {
           const std::size_t n = std::min(kGatedVecMaxRows, rows - row);
-          Expect(qfn_mmq_moe_gated_vec(
+          Expect(qwen4exp_mmq_moe_gated_vec(
                      kQ8_0, d_gate.data(), d_up.data(), x + row * kHidden,
                      ids + row * kUsed, act + row * kUsed * kFf,
                      static_cast<int>(kFf), static_cast<int>(kHidden),
                      static_cast<int>(n), static_cast<int>(kExperts),
                      static_cast<int>(kUsed), stream) == 0,
-                 "qfn_mmq_moe_gated_vec failed");
+                 "qwen4exp_mmq_moe_gated_vec failed");
         }
       } else {
         gufo::hip::LaunchMoeSlotSwigluGemv(
@@ -1309,11 +1309,11 @@ void CheckDecodeBatchInvariance(hipStream_t stream) {
       const auto slots = static_cast<std::uint32_t>(rows * kUsed);
       if (type == GgmlType::kQ8_0) {
         Expect(
-            qfn_mmq_moe_vec(kQ8_0, d_down.data(), act, ids, out,
+            qwen4exp_mmq_moe_vec(kQ8_0, d_down.data(), act, ids, out,
                             static_cast<int>(kHidden), static_cast<int>(kFf),
                             static_cast<int>(slots), static_cast<int>(kExperts),
                             1, stream, nullptr, nullptr) == 0,
-            "qfn_mmq_moe_vec failed");
+            "qwen4exp_mmq_moe_vec failed");
       } else {
         gufo::hip::LaunchMoeSlotGemv(d_down.data(), type, act, ids, out,
                                      kHidden, kFf, slots, 1, stream);
@@ -1388,7 +1388,7 @@ int main() {
     return gate;
   }
   try {
-    Expect(qfn_mmq_init(0) == 0, "qfn_mmq_init failed");
+    Expect(qwen4exp_mmq_init(0) == 0, "qwen4exp_mmq_init failed");
     Fixture f;
     CheckRouterTopK(f, nullptr);
     CheckDecodeMoe(f, nullptr, /*force_fallback=*/false);

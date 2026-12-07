@@ -26,8 +26,8 @@ void LaunchMoeEpilogue(const float* expert_out, const float* weights,
                        float* out, std::uint32_t n_tokens, std::uint32_t n_used,
                        std::uint32_t dim, hipStream_t stream = nullptr);
 
-/// Whether the MMQ MoE vector kernels (qfn_mmq_moe_vec and, for a gate/up
-/// pair of one format, qfn_mmq_moe_gated_vec) decode `type` with whole weight
+/// Whether the MMQ MoE vector kernels (qwen4exp_mmq_moe_vec and, for a gate/up
+/// pair of one format, qwen4exp_mmq_moe_gated_vec) decode `type` with whole weight
 /// blocks over `k` inputs.
 constexpr bool IsMmqMoeVecType(core::GgmlType type, std::size_t k) {
   return (type == core::GgmlType::kQ8_0 && k % 32 == 0) ||

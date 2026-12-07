@@ -5,9 +5,7 @@
   "api_version": ">= 0.3.0",
   "entry": "qwen_register",
   "registration_target": "gufo_qwen",
-  "depends": [
-    "qwen38_flash_next"
-  ],
+  "depends": [],
   "platforms": [
     "linux",
     "windows"

@@ -70,10 +70,10 @@ gufo_extension_target(
     gufo_qwen
     gufo_cache_hip
     gufo::qwen_family
-    # Qwen3.6-35B-A3B (qwen35moe) reuses Flash-Next's MMQ expert kernels, its
-    # exact top-k MTP proposals and its routed-expert helpers.
-    gufo::qwen38_flash_next_hip
-    gufo_qwen38_flash_next_mmq
+    # Qwen3.6-35B-A3B (qwen35moe) reuses the qwen4exp family's MMQ expert
+    # kernels, its exact top-k MTP proposals and its routed-expert helpers.
+    gufo_qwen_qwen4exp_engine
+    gufo_qwen_qwen4exp_mmq
     gufo_compare
     hip::host
 )
