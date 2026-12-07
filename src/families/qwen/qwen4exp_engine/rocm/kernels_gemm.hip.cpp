@@ -397,10 +397,6 @@ constexpr std::size_t kRoutedTileTokens = 16;
 // is given: the up projection then writes the down projection's input).
 constexpr std::uint32_t kHalfMagic = 0x64646464U;  // 1024.0 high bytes
 
-/// block_q5_K: the Q4_K header, 32 high-bit bytes (bit s of byte j is the
-/// fifth bit of element j of K block s), then the Q4_K nibble layout.
-constexpr std::size_t kQ5KBlockBytes = 176;
-
 template<WeightType kType>
 __device__ __forceinline__ std::size_t RoutedF16RowBytes(std::size_t k) {
   return kType == WeightType::kQ4_K   ? (k / 256) * sizeof(Q4KBlock)
@@ -980,6 +976,8 @@ __launch_bounds__(256) __global__
   // Q5_K: 256-element superblocks (header, high bits, codes), decoded per
   // K32 block as RoutedF16GEMMKernel does.
   constexpr bool kQ5K = kType == WeightType::kQ5_K;
+  // Q6_K: each lane builds its K16 half's 16 codes (one scale) at fetch.
+  constexpr bool kQ6K = kType == WeightType::kQ6_K;
   constexpr int kBlockBytes = kQ5 ? 24 : 34;
   // Activation stage: [kb][16-element quarter][token][16 B], as in
   // RoutedF16GEMMKernel, one padding slot per quarter plane.
@@ -1003,8 +1001,9 @@ __launch_bounds__(256) __global__
       std::min(kTokTiles, (bucket_rows - t_local + 15) / 16);
   const int num_kb = static_cast<int>(k / 32);
   const int m_i = static_cast<int>(m);
-  const std::size_t row_bytes =
-      kQ5K ? (k / 256) * kQ5KBlockBytes : (k / 32) * kBlockBytes;
+  const std::size_t row_bytes = kQ5K   ? (k / 256) * kQ5KBlockBytes
+                                : kQ6K ? (k / 256) * kQ6KBlockBytes
+                                       : (k / 32) * kBlockBytes;
 
   const int tid = static_cast<int>(threadIdx.x);
   const int wave_id = tid >> 5;
@@ -1066,6 +1065,19 @@ __launch_bounds__(256) __global__
       q5k_h[S] = sb[0];
       q5k_qh[S] = sb[1 + f_c];
       q5k_c[S] = sb[3 + (sb32 / 2) * 2 + f_c];
+    } else if constexpr (kQ6K) {
+#pragma unroll
+      for (int b = 0; b < BK; ++b) {
+        const int blk = kb0 + b;
+        const std::uint8_t* sb = w_row + (blk / 8) * kQ6KBlockBytes;
+        std::uint32_t codes[4];
+        Q6KCodes(sb, blk % 8, f_c, codes);
+        w_codes[S][b] = make_uint4(codes[0], codes[1], codes[2], codes[3]);
+        const float scale =
+            Q6KScale(sb, 8 * ((blk % 8) / 4) + 2 * (blk % 4) + f_c);
+        w_head[S][b] =
+            __builtin_bit_cast(std::uint32_t, __floats2half2_rn(scale, 0.0F));
+      }
     } else {
 #pragma unroll
       for (int b = 0; b < BK; ++b) {
@@ -1093,7 +1105,7 @@ __launch_bounds__(256) __global__
   for (int j = 0; j < kTokTiles; ++j)
     acc[j] = v8f{0.0F, 0.0F, 0.0F, 0.0F, 0.0F, 0.0F, 0.0F, 0.0F};
 
-  constexpr float kMagic = kQ5 || kQ5K ? -1024.0F : -1152.0F;
+  constexpr float kMagic = kQ5 || kQ5K ? -1024.0F : kQ6K ? -1056.0F : -1152.0F;
   const __half2 magic = __floats2half2_rn(kMagic, kMagic);
   const auto compute_stage = [&]<int S>(int kb0) {
 #pragma unroll
@@ -1154,6 +1166,8 @@ __launch_bounds__(256) __global__
                 SpreadHighBits((w_high[S][kb] >> (16 * f_c + 4 * i)) & 0xFU);
         } else if constexpr (kQ5K) {
           nib = words[i] | SpreadHighBits((q5k_high >> (4 * i)) & 0xFU);
+        } else if constexpr (kQ6K) {
+          nib = words[i];
         } else {
           nib = words[i] ^ 0x80808080U;
         }
@@ -1755,6 +1769,7 @@ bool LaunchRoutedF16(const void* w, WeightType type, const __half* x,
                          out_half, m, k);
       return true;
     default:
+      // Q6_K rows take RoutedDownF16Kernel (128-row tiles) only.
       return false;
   }
 }
@@ -1766,7 +1781,10 @@ bool RoutedF16Gemm(const void* w, WeightType type, const __half* x,
                    const float* swiglu_gate, float* out, __half* out_half,
                    std::size_t m, std::size_t k, hipStream_t stream) {
   const std::size_t block_elems =
-      (type == WeightType::kQ4_K || type == WeightType::kQ5_K) ? 256 : 64;
+      (type == WeightType::kQ4_K || type == WeightType::kQ5_K ||
+       type == WeightType::kQ6_K)
+          ? 256
+          : 64;
   if (m == 0 || k == 0 || k % block_elems != 0 || n_tiles == 0 ||
       (out_half == nullptr) == (out == nullptr)) {
     return false;
@@ -1788,6 +1806,7 @@ bool RoutedF16Gemm(const void* w, WeightType type, const __half* x,
           type == WeightType::kQ5_1   ? RoutedDownF16Kernel<WeightType::kQ5_1>
           : type == WeightType::kQ8_0 ? RoutedDownF16Kernel<WeightType::kQ8_0>
           : type == WeightType::kQ5_K ? RoutedDownF16Kernel<WeightType::kQ5_K>
+          : type == WeightType::kQ6_K ? RoutedDownF16Kernel<WeightType::kQ6_K>
                                       : nullptr;
       if (kernel == nullptr)
         return false;
