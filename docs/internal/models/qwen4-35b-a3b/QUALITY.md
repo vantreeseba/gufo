@@ -44,6 +44,11 @@ The fused mixer's geometry guards change no arithmetic: greedy `output_sha256`
 is identical at depth 0 and 8,192 for both checkpoints before and after, and
 `qwen4exp.hc_mix_ops`, `decode_graph` and `wide_verification` pass unchanged.
 
+Stacking the draft block's query, key and value rows leaves every weight byte
+unchanged (the same host re-encoding each tensor took alone), so logits do not
+move: greedy `output_sha256` is identical at depth 0 for both checkpoints, and
+the draft acceptance counts match (72 cycles, 100 drafted, 56 accepted on the
+ud-Q4_K_XL text).
 
 ## UD-Q8_K_XL
 
@@ -70,9 +75,3 @@ but matched-token decode differs from prefill by mean KL 0.10 on Q8 and
 0.12 on Q4, so a history whose replies were decoded drifts from its cold
 replay on every qwen4exp quant. With `No explanation.` added, the case keeps
 `RED` by 3.2 nats warm and cold.
-
-Stacking the draft block's query, key and value rows leaves every weight byte
-unchanged (the same host re-encoding each tensor took alone), so logits do not
-move: greedy `output_sha256` is identical at depth 0 for both checkpoints, and
-the draft acceptance counts match (72 cycles, 100 drafted, 56 accepted on the
-ud-Q4_K_XL text).

@@ -48,16 +48,6 @@
       "mode": "dflash2",
       "vision": true
     },
-    "deepseek4/off": {
-      "model": "deepseek4",
-      "mode": "off",
-      "vision": false
-    },
-    "deepseek4/dspark": {
-      "model": "deepseek4",
-      "mode": "dspark",
-      "vision": false
-    },
     "deepseek41/dspark": {
       "model": "deepseek41",
       "mode": "dspark",
@@ -1373,8 +1363,6 @@
         "qwen27-q8/dflash2",
         "flash-next-q4/off",
         "flash-next-q4/dflash2",
-        "deepseek4/off",
-        "deepseek4/dspark",
         "inkling-2-mini/off",
         "inkling-2-mini/dflash2",
         "qwen4-35b-a3b-q4/off",
@@ -1405,8 +1393,6 @@
         "qwen27-q8/dflash2",
         "flash-next-q4/off",
         "flash-next-q4/dflash2",
-        "deepseek4/off",
-        "deepseek4/dspark",
         "inkling-2-mini/off",
         "inkling-2-mini/dflash2",
         "qwen4-35b-a3b-q4/off",
@@ -1440,8 +1426,6 @@
         "qwen27-q8/dflash2",
         "flash-next-q4/off",
         "flash-next-q4/dflash2",
-        "deepseek4/off",
-        "deepseek4/dspark",
         "inkling-2-mini/off",
         "inkling-2-mini/dflash2",
         "qwen4-35b-a3b-q4/off",
@@ -1486,22 +1470,6 @@
       "profiles": [
         "flash-next-q4/off",
         "flash-next-q4/dflash2"
-      ],
-      "affects": [
-        "*"
-      ],
-      "obligations": [],
-      "ignored": false
-    },
-    {
-      "id": "deepseek-runtime",
-      "paths": [
-        "src/models/deepseek_v4_flash/**"
-      ],
-      "priority": 10,
-      "profiles": [
-        "deepseek4/off",
-        "deepseek4/dspark"
       ],
       "affects": [
         "*"
@@ -1613,8 +1581,6 @@
         "qwen27-q8/dflash2",
         "flash-next-q4/off",
         "flash-next-q4/dflash2",
-        "deepseek4/off",
-        "deepseek4/dspark",
         "inkling-2-mini/off",
         "inkling-2-mini/dflash2",
         "qwen4-35b-a3b-q4/off",
@@ -1642,8 +1608,6 @@
         "qwen27-q8/dflash2",
         "flash-next-q4/off",
         "flash-next-q4/dflash2",
-        "deepseek4/off",
-        "deepseek4/dspark",
         "inkling-2-mini/off",
         "inkling-2-mini/dflash2",
         "qwen4-35b-a3b-q4/off",
@@ -1674,8 +1638,6 @@
         "qwen27-q8/dflash2",
         "flash-next-q4/off",
         "flash-next-q4/dflash2",
-        "deepseek4/off",
-        "deepseek4/dspark",
         "inkling-2-mini/off",
         "inkling-2-mini/dflash2",
         "qwen4-35b-a3b-q4/off",
@@ -1704,8 +1666,6 @@
         "qwen27-q8/dflash2",
         "flash-next-q4/off",
         "flash-next-q4/dflash2",
-        "deepseek4/off",
-        "deepseek4/dspark",
         "inkling-2-mini/off",
         "inkling-2-mini/dflash2",
         "qwen4-35b-a3b-q4/off",
@@ -1844,8 +1804,6 @@
       "qwen27-q8/dflash2",
       "flash-next-q4/off",
       "flash-next-q4/dflash2",
-      "deepseek4/off",
-      "deepseek4/dspark",
       "inkling-2-mini/off",
       "inkling-2-mini/dflash2",
       "qwen4-35b-a3b-q4/off",

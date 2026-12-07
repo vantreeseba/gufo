@@ -216,8 +216,8 @@ struct Uploader {
     if (t.format_state != nullptr)
       return CopyFormat(t, hint);
     // The dense kernels decode neither Q6_K nor Q5_K (the model file's MTP
-    // block), nor the routed ones BF16 (UD-Q8_K_XL's MTP block); re-encode
-    // those as Q8_0. Routed experts keep Q6_K.
+    // block), and the routed ones do not decode BF16 (UD-Q8_K_XL's MTP
+    // block); re-encode those as Q8_0. Routed experts keep Q6_K.
     if (t.type == core::GgmlType::kBF16 && t.experts > 1) {
       if (t.cols % 32 != 0) {
         Fail(std::string(t.name) + ": BF16 experts need whole 32-wide blocks");
@@ -323,9 +323,10 @@ struct Uploader {
     return UploadWidened(t);
   }
 
-  /// Re-encodes an IQ4_NL, Q5_K, Q6_K or BF16 tensor's rows as Q8_0 into `dst`, row
-  /// `r` at `dst + r * (cols / 32) * 34`, spread over the host cores. Rows are
-  /// independent, so this is a load-time choice, not a numeric one.
+  /// Re-encodes an IQ4_NL, Q5_K, Q6_K or BF16 tensor's rows as Q8_0 into
+  /// `dst`, row `r` at `dst + r * (cols / 32) * 34`, spread over the host
+  /// cores. Rows are independent, so this is a load-time choice, not a
+  /// numeric one.
   void EncodeRowsAsQ8(const TensorRef& t, std::uint8_t* dst) const {
     constexpr std::size_t kBlock = 32;
     constexpr std::size_t kBlockBytes = 34;
@@ -675,9 +676,15 @@ struct Uploader {
       std::size_t offset = 0;
       for (const TensorRef* t : parts) {
         if (q5_stack) {
-          EncodeRowsAsQ8(*t, static_cast<std::uint8_t*>(ptr) + offset);
+          std::vector<std::uint8_t> host(t->rows * (t->cols / 32) * 34);
+          EncodeRowsAsQ8(*t, host.data());
           ReleaseTensorPages(*t);
-          offset += t->rows * (t->cols / 32) * 34;
+          if (hipMemcpy(static_cast<std::uint8_t*>(ptr) + offset, host.data(),
+                        host.size(), hipMemcpyHostToDevice) != hipSuccess) {
+            Fail("upload failed for " + std::string(t->name));
+            return d;
+          }
+          offset += host.size();
           continue;
         }
         if (widen) {

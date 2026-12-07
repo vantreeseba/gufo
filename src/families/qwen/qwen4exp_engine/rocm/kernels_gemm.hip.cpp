@@ -1,5 +1,6 @@
 #include "src/families/qwen/qwen4exp_engine/rocm/kernels.hpp"
 #include "src/families/qwen/qwen4exp_engine/rocm/kernels_common.hip.hpp"
+#include "src/families/qwen/qwen4exp_engine/rocm/kernels_routed_q8.hip.hpp"
 
 // qwen4exp kernels: the dense, routed and small projections (W8A8, F16, BF16)
 // and their tile plans. They follow the layouts and operator formulas in
@@ -369,34 +370,6 @@ __launch_bounds__(256) __global__ void W8A8BlockedWmmaGEMMKernel(
 // output row or -1 for padding.
 constexpr std::size_t kRoutedTileTokens = 16;
 
-// Routed F16 WMMA expert GEMM. The int8 kernel above pays a float epilogue
-// and an activation-sum correction every K block because the per-32 scales
-// of both operands sit outside the integer dot product; here the weights are
-// dequantized to F16 right after the LDS read (each wave decodes only its own
-// sixteen rows) and the activations are F16 rows, so the matrix core
-// accumulates the whole K extent in F32 with no per-block work. The codes
-// stay packed in LDS (4 bits for Q4_K, 4 + 1 for Q5_1), which keeps a
-// two-K-block stage at 11-12 KB and five blocks resident per WGP.
-//
-// A code becomes a half through a byte permute into the mantissa of 1024.0
-// (0x6400 | q = 1024 + q exactly for q < 32, the half's unit being 1 there),
-// a packed subtract of 1024 (exact), then one packed FMA:
-//
-//     w = q * scale + bias
-//
-// with (scale, bias) = (d * sc, -dmin * mn) for Q4_K and (d, m) for Q5_1,
-// staged per (row, K block) as a half2.
-//
-// grid (m / BM, tiles): `tiles[y]` packs the expert in the low 16 bits and
-// the token macro tile index in the high 16, so no block is launched for an
-// empty tile; the row blocks of one tile are consecutive in dispatch order so
-// they share the tile's gathered activations through L2. Block (x, y)
-// computes rows x*BM.. of the expert against its
-// compact rows [pad_bounds[e] + j*BN, +BN) and scatters them to
-// out[rows_out[c]][row] (F32, or F16 with the SwiGLU applied when `out_half`
-// is given: the up projection then writes the down projection's input).
-constexpr std::uint32_t kHalfMagic = 0x64646464U;  // 1024.0 high bytes
-
 template<WeightType kType>
 __device__ __forceinline__ std::size_t RoutedF16RowBytes(std::size_t k) {
   return kType == WeightType::kQ4_K   ? (k / 256) * sizeof(Q4KBlock)
@@ -417,31 +390,6 @@ __device__ __forceinline__ std::uint32_t SpreadHighBits(std::uint32_t bits) {
   // 0x00204081 = 1 + 2^7 + 2^14 + 2^21: bit b of `bits` lands at 8b, every
   // cross term falls off the 0x01010101 mask.
   return (__umul24(bits, 0x00204081U) & 0x01010101U) << 4U;
-}
-
-/// Lane i receives lane i ^ 16's value (XorLane(v, 16)) without tying the
-/// result to v: every lane is active, so the instruction's old operand is
-/// never read and needs no copy of v.
-__device__ __forceinline__ std::uint32_t SwapHalves(std::uint32_t v) {
-  std::uint32_t old;
-  asm("" : "=v"(old));
-  return static_cast<std::uint32_t>(
-      __builtin_amdgcn_permlanex16(static_cast<int>(old), static_cast<int>(v),
-                                   0x76543210, 0xfedcba98, false, false));
-}
-
-/// Four halves from four code bytes: 1024 + q as F16, minus `magic` (1024,
-/// or 1152 for a signed byte carried as q + 128), then the affine.
-__device__ __forceinline__ void CodesToHalves(std::uint32_t codes,
-                                              __half2 magic, __half2 scale2,
-                                              __half2 bias2, __half2& lo,
-                                              __half2& hi) {
-  const std::uint32_t p0 =
-      __builtin_amdgcn_perm(codes, kHalfMagic, 0x01050004U);
-  const std::uint32_t p1 =
-      __builtin_amdgcn_perm(codes, kHalfMagic, 0x03070206U);
-  lo = __hfma2(__hadd2(__builtin_bit_cast(__half2, p0), magic), scale2, bias2);
-  hi = __hfma2(__hadd2(__builtin_bit_cast(__half2, p1), magic), scale2, bias2);
 }
 
 template<WeightType kType, int BM, int BN, int BK>
@@ -1827,13 +1775,16 @@ bool RoutedGatedF16Gemm(const void* gate, const void* up, WeightType type,
                         std::size_t m, std::size_t k, hipStream_t stream) {
   // 128-token tiles decode each expert's weights once per wide bucket; in
   // prefill they also beat narrower tiles on short buckets.
-  if (m == 0 || k == 0 || k % 256 != 0 || n_tiles == 0 || out == nullptr) {
+  // The K-quant pairs read 256-element superblocks; the Q8_0 pair reads 32.
+  const std::size_t block = type == WeightType::kQ8_0 ? 64 : 256;
+  if (m == 0 || k == 0 || k % block != 0 || n_tiles == 0 || out == nullptr) {
     return false;
   }
   const dim3 grid(static_cast<unsigned int>((m + 63) / 64), n_tiles);
   const auto kernel =
       type == WeightType::kQ4_K   ? RoutedPairF16Kernel<WeightType::kQ4_K>
       : type == WeightType::kQ5_K ? RoutedPairF16Kernel<WeightType::kQ5_K>
+      : type == WeightType::kQ8_0 ? RoutedPairQ8F16Kernel
                                   : nullptr;
   if (kernel == nullptr)
     return false;
@@ -2725,6 +2676,18 @@ bool DenseBf16Gemm(const void* w, const void* x, float* out, std::size_t batch,
                        dim3((batch + 127) / 128, (m + 255) / 256),
                        dim3(kThreads), 0, stream, w,
                        static_cast<const __half*>(x), out, batch, m, k);
+    return true;
+  }
+  if (m % 32 == 0 && m <= 512 && k > 4096) {
+    // The hyper-connection down projection [rank, 4 x hidden] over a whole
+    // prompt: 32-row tiles give its 8 rank tiles and the whole batch enough
+    // blocks to fill the device (64-row tiles left 64 blocks at 2,048
+    // tokens, 1.6 waves on 40 CUs).
+    hipLaunchKernelGGL((DenseF16GEMMKernel<32, 128, 2, 1, 8, 1, false, false,
+                                           false, false, true>),
+                       dim3((batch + 127) / 128, (m + 31) / 32), dim3(kThreads),
+                       0, stream, w, static_cast<const __half*>(x), out, batch,
+                       m, k);
     return true;
   }
   hipLaunchKernelGGL((DenseF16GEMMKernel<64, 128, 2, 2, 4, 1, false, false,

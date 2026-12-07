@@ -546,16 +546,23 @@ void Executor::Combine(float* res, const float* gamma, std::uint32_t n_tokens,
     moe_pending_ = false;
     const auto* down = reinterpret_cast<const __half*>(s_.down_e);
     const float* fused_w = deferred ? fused_inject : nullptr;
+    std::uint16_t* res16 = res16_ok_ && res == s_.res ? s_.res16 : nullptr;
+    if (res16 == nullptr)
+      EnsureRes32(n_tokens);
     if (wide_mixer_ && MatrixRows(n_tokens) &&
         HcCombineMoeF16(
             res, down, s_.weights, s_.shexp_out, s_.router + c.num_experts,
             c.num_experts + 1, c.num_experts_used, s_.inject, inject_parts_,
             gamma, s_.xn_half, s_.xn_q8t, n_tokens, c.hidden_size, c.hc_count,
             c.rms_eps, stream_, deferred ? s_.block_out : nullptr,
-            deferred ? s_.hc_defer_w : nullptr, s_.inject, fused_w)) {
+            deferred ? s_.hc_defer_w : nullptr, s_.inject, fused_w, res16,
+            res16_live_)) {
       inject_fused_ = fused_w;
+      if (res16 != nullptr)
+        res16_live_ = true;
       return;
     }
+    EnsureRes32(n_tokens);
     if (deferred) {
       HcApplyDeferred(res, s_.block_out, s_.hc_defer_w, n_tokens, c.hidden_size,
                       stream_);
@@ -565,6 +572,11 @@ void Executor::Combine(float* res, const float* gamma, std::uint32_t n_tokens,
                        s_.block_out, n_tokens, c.num_experts_used,
                        c.hidden_size, stream_);
   }
+  const bool defer_now = xn_half_ && defer && c.hc_count == 4;
+  // A deferring F16 combine only reads the residual: it may stay BF16.
+  const bool read16 = res16_live_ && !deferred && defer_now && res == s_.res;
+  if (!read16)
+    EnsureRes32(n_tokens);
   if (deferred) {
     // Only a fused MoE combine follows a deferring one; settle the update
     // before anything else reads the residual.
@@ -575,12 +587,11 @@ void Executor::Combine(float* res, const float* gamma, std::uint32_t n_tokens,
     // The FFN combine that follows rereads this block output (42 MB at
     // 4,096 tokens) instead of this combine writing the residual and the
     // next reading it back (168 MB each).
-    const bool defer_now = defer && c.hc_count == 4;
-    res_deferred_ =
-        HcCombineF16(res, s_.block_out, s_.inject, inject_parts_, gamma,
-                     s_.xn_half, s_.xn_q8t, n_tokens, c.hidden_size, c.hc_count,
-                     c.rms_eps, stream_, defer_now ? s_.hc_defer_w : nullptr,
-                     s_.inject, defer_now ? fused_inject : nullptr);
+    res_deferred_ = HcCombineF16(
+        res, s_.block_out, s_.inject, inject_parts_, gamma, s_.xn_half,
+        s_.xn_q8t, n_tokens, c.hidden_size, c.hc_count, c.rms_eps, stream_,
+        defer_now ? s_.hc_defer_w : nullptr, s_.inject,
+        defer_now ? fused_inject : nullptr, read16 ? s_.res16 : nullptr);
     if (res_deferred_)
       inject_fused_ = fused_inject;
     return;
@@ -610,7 +621,9 @@ bool Executor::HcMix(const DeviceMixer& m, const float* res, bool normed,
                      std::string* error_msg, bool half_only,
                      bool no_f32) const {
   const Config& c = config();
-  mixed_q8_ready_ = {};  // `mixed` is rewritten below
+  if (!normed)
+    EnsureRes32(n_tokens);  // the mixer's grouped norm reads the residual
+  mixed_q8_ready_ = {};     // `mixed` is rewritten below
   if (pending_combine_.mixer != nullptr) {
     const PendingCombine p = pending_combine_;
     pending_combine_ = {};
@@ -1748,6 +1761,14 @@ void Executor::JoinPrefetch() const {
     (void)hipStreamSynchronize(prefetch_stream_);
 }
 
+void Executor::EnsureRes32(std::uint32_t rows) const {
+  if (!res16_live_)
+    return;
+  res16_live_ = false;
+  ExpandRes16(s_.res16, s_.res,
+              static_cast<std::size_t>(rows) * config().HcDim(), stream_);
+}
+
 bool Executor::JoinSide(std::string* error_msg) const {
   if (!side_pending_)
     return true;
@@ -1760,8 +1781,8 @@ bool Executor::JoinSide(std::string* error_msg) const {
 
 bool Executor::WmmaExperts(const DeviceLayer& l, std::uint32_t n_tokens) const {
   const Config& c = config();
-  // Q8_0 gate/up (UD-Q8_K_XL) have no paired kernel: wide prefill runs them
-  // as two 128-token-tile projections and an F16 SwiGLU.
+  // Q8_0 gate/up (UD-Q8_K_XL, llama.cpp's Q8_0 conversion) pair only on
+  // the 128-token tiles of wide prefill (RoutedPairQ8F16Kernel).
   const bool q8_0 = WidePrefill(n_tokens) &&
                     l.ffn_gate_exps.type == GgmlType::kQ8_0 &&
                     l.ffn_up_exps.type == GgmlType::kQ8_0 &&
@@ -1816,27 +1837,12 @@ bool Executor::MoeExperts(const DeviceLayer& l, const float* x, float* out,
     // Prefill pairs the gate/up projections and applies SwiGLU without
     // materializing the gate; decode-time batches keep separate projections.
     auto* up_half = reinterpret_cast<__half*>(s_.up_e);
-    const WeightType gate_type = l.ffn_gate_exps.type == GgmlType::kQ5_K
-                                     ? WeightType::kQ5_K
-                                     : WeightType::kQ4_K;
-    // Q8_0 has no paired kernel: gate and up go through the 128-row down
-    // tiles to F16, then an F16 SwiGLU. The gate is rounded to F16 once more
-    // than on the paired route (F32 gate); UD-Q8_K_XL's KL includes it.
-    const bool q8_gate = l.ffn_gate_exps.type == GgmlType::kQ8_0;
-    auto* gate_half = reinterpret_cast<__half*>(s_.gate_e);
+    const WeightType gate_type =
+        l.ffn_gate_exps.type == GgmlType::kQ8_0   ? WeightType::kQ8_0
+        : l.ffn_gate_exps.type == GgmlType::kQ5_K ? WeightType::kQ5_K
+                                                  : WeightType::kQ4_K;
     const bool gated_ok =
-        q8_gate ? routed_wide_tiles_ != 0 &&
-                      RoutedF16Gemm(l.ffn_gate_exps.data, WeightType::kQ8_0,
-                                    x_half, s_.routed_tiles, routed_wide_tiles_,
-                                    128, s_.routed_bounds, s_.rows_token,
-                                    s_.rows_slot, nullptr, nullptr, gate_half,
-                                    c.expert_ff, c.hidden_size, stream_) &&
-                      RoutedF16Gemm(l.ffn_up_exps.data, WeightType::kQ8_0,
-                                    x_half, s_.routed_tiles, routed_wide_tiles_,
-                                    128, s_.routed_bounds, s_.rows_token,
-                                    s_.rows_slot, nullptr, nullptr, up_half,
-                                    c.expert_ff, c.hidden_size, stream_)
-        : routed_wide_tiles_ != 0
+        routed_wide_tiles_ != 0
             ? RoutedGatedF16Gemm(l.ffn_gate_exps.data, l.ffn_up_exps.data,
                                  gate_type, x_half, s_.routed_tiles,
                                  routed_wide_tiles_, s_.routed_bounds,
@@ -1855,10 +1861,6 @@ bool Executor::MoeExperts(const DeviceLayer& l, const float* x, float* out,
     if (!gated_ok) {
       AssignError(error_msg, "routed F16 gate/up GEMM failed");
       return false;
-    }
-    if (q8_gate) {
-      SwigluHalfInPlace(gate_half, up_half,
-                        static_cast<std::size_t>(slots) * c.expert_ff, stream_);
     }
     const WeightType down_type =
         l.ffn_down_exps.type == GgmlType::kQ8_0   ? WeightType::kQ8_0
